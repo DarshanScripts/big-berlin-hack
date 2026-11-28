@@ -34,6 +34,15 @@ def phone_digest(code):
     return hmac.new(settings.voice_service_token.encode(), code.encode(), "sha256").hexdigest()
 
 
+def _warm_clickhouse_vectors():
+    from .knowledge import embedding, warm_cache
+
+    warm_cache()
+    if settings.google_api_key and settings.gemini_embedding_model:
+        with suppress(Exception):
+            embedding("status")
+
+
 COOKIE = "arbio_session"
 TEAM = "Guest Communication"
 interim_events = deque(maxlen=256)
@@ -51,9 +60,18 @@ async def lifespan(_app):
         else None
     )
     warmer = asyncio.create_task(warm_all_apartments()) if settings.enable_voice_worker else None
+    ch_warmer = (
+        asyncio.create_task(asyncio.to_thread(_warm_clickhouse_vectors))
+        if settings.enable_voice_worker and settings.clickhouse_host
+        else None
+    )
     try:
         yield
     finally:
+        if ch_warmer is not None:
+            ch_warmer.cancel()
+            with suppress(asyncio.CancelledError):
+                await ch_warmer
         if warmer is not None:
             warmer.cancel()
             with suppress(asyncio.CancelledError):
@@ -854,7 +872,10 @@ class OpsMetricsResponse(c.Payload):
 async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(staff)):
     same_origin(request)
     from .import_pack import REVISION
-    from .knowledge import search as ch_search
+    from .knowledge import embedding as ch_embed, search as ch_search
+
+    use_ch = all((settings.clickhouse_host, settings.google_api_key, settings.gemini_embedding_model))
+    embed_task = asyncio.create_task(asyncio.to_thread(ch_embed, body.message)) if use_ch else None
 
     scope_title = "Arbio operations"
     unit_ids: list[str] = []
@@ -967,8 +988,10 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 context_records.append({"id": f"kn-{r['id']}", "sourceType": "knowledge", "label": d.get("title") or r["id"], "excerpt": d.get("summary") or d.get("body", "")[:220]})
 
     knowledge_hits: list[dict] = []
-    if all((settings.clickhouse_host, settings.google_api_key, settings.gemini_embedding_model)) and scope_hierarchy:
+    if use_ch and scope_hierarchy:
         try:
+            if embed_task is not None:
+                await embed_task
             entries = await asyncio.to_thread(ch_search, user["org"], REVISION, scope_hierarchy, body.message)
             for source_id, _scope_id, _at, excerpt in entries:
                 knowledge_hits.append({
@@ -979,6 +1002,8 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 })
         except Exception:
             pass
+    elif embed_task is not None:
+        embed_task.cancel()
 
     result = await asyncio.to_thread(
         answer_employee_rag,

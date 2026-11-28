@@ -43,7 +43,7 @@ export function CopilotRail({
 	topContent?: ReactNode
 	promptSeed?: string
 	onPromptConsumed?: () => void
-	onQuickAction?: (payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number }) => Promise<void>
+	onQuickAction?: (payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number; scope: 'unit' | 'building' }) => Promise<void>
 }) {
 	const [messages, setMessages] = useState<ChatEntry[]>([])
 	const [draft, setDraft] = useState('')
@@ -54,6 +54,7 @@ export function CopilotRail({
 	const [actionTitle, setActionTitle] = useState('')
 	const [actionDetail, setActionDetail] = useState('')
 	const [etaHours, setEtaHours] = useState(2)
+	const [ticketScope, setTicketScope] = useState<'unit' | 'building'>('unit')
 	const [actionStatus, setActionStatus] = useState('')
 	const feedRef = useRef<HTMLDivElement>(null)
 	const recRef = useRef<{ stop: () => void } | null>(null)
@@ -138,7 +139,7 @@ export function CopilotRail({
 		if (!actionTitle.trim() || !actionDetail.trim() || !onQuickAction) return
 		setActionStatus('Logging to live timeline…')
 		try {
-			await onQuickAction({ kind: actionKind, title: actionTitle.trim(), detail: actionDetail.trim(), etaHours })
+			await onQuickAction({ kind: actionKind, title: actionTitle.trim(), detail: actionDetail.trim(), etaHours, scope: ticketScope })
 			setActionTitle('')
 			setActionDetail('')
 			setMenuOpen(false)
@@ -194,9 +195,17 @@ export function CopilotRail({
 			</div>
 			<input value={actionTitle} onChange={e => setActionTitle(e.target.value)} placeholder={actionKind === 'ticket' ? 'Ticket title (e.g. Boiler valve)' : 'Email subject'} required />
 			<textarea rows={2} value={actionDetail} onChange={e => setActionDetail(e.target.value)} placeholder="Complete details…" required />
-			{actionKind === 'ticket' && <label className="eta-row">Expected completion (hours)
-				<input type="number" min={1} max={72} value={etaHours} onChange={e => setEtaHours(Number(e.target.value) || 2)} />
-			</label>}
+			{actionKind === 'ticket' && <>
+				<label className="eta-row">Expected completion (hours)
+					<input type="number" min={1} max={72} value={etaHours} onChange={e => setEtaHours(Number(e.target.value) || 2)} />
+				</label>
+				<label className="eta-row">Scope
+					<select value={ticketScope} onChange={e => setTicketScope(e.target.value === 'building' ? 'building' : 'unit')}>
+						<option value="unit">This apartment</option>
+						<option value="building">Shared building repair</option>
+					</select>
+				</label>
+			</>}
 			<button type="submit">Save to timeline</button>
 		</form>}
 

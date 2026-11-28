@@ -110,6 +110,14 @@ export function StaffActions({ item, lookupCallId, refresh }: {
 			</>} action={form => ({ type: 'record_observation', data: {
 				kind: value(form, 'kind'), sourceRef: value(form, 'sourceRef'), summary: value(form, 'summary'),
 			} })} />
+			<ActionForm title="Schedule follow-up" submit={submit} disabled={disabled} fields={<>
+				<label>Send in (minutes)<input name="minutes" type="number" min={0} max={1440} defaultValue={1} required /></label>
+				<label>Follow-up purpose<textarea name="purpose" required /></label>
+			</>} action={form => {
+				const mins = Math.max(0, Number(value(form, 'minutes')) || 0)
+				const dueAt = new Date(Date.now() + mins * 60_000).toISOString()
+				return { type: 'schedule_followup', data: { dueAt, purpose: value(form, 'purpose') } }
+			}} />
 			{item.workItems.map(work => <ActionForm key={work.workId} title={'Update work: ' + work.kind} submit={submit} disabled={disabled} fields={<>
 				<WorkFields key={work.status + work.ownerTeam + work.dueAt} work={work} />
 				{item.evidence.length > 0 && <fieldset><legend>Supporting evidence</legend>

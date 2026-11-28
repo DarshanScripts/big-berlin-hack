@@ -234,7 +234,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 	const activeSuggestion = live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined
 	const voiceActive = Boolean(call && call.mode !== 'ended')
 
-	async function handleQuickAction(payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number }) {
+	async function handleQuickAction(payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number; scope: 'unit' | 'building' }) {
 		if (!item) return
 		const dueAt = new Date(Date.now() + payload.etaHours * 3600 * 1000).toISOString()
 		if (payload.kind === 'ticket') {
@@ -242,7 +242,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 				requestId: 'qt-' + Date.now(),
 				expectedVersion: item.version,
 				type: 'create_work',
-				data: { kind: payload.title, scope: 'unit', ownerTeam: item.ownerTeam, dueAt, blocking: true },
+				data: { kind: payload.title, scope: payload.scope, ownerTeam: item.ownerTeam, dueAt, blocking: true },
 			})
 		} else {
 			await opsApi.action(item.caseId, {

@@ -4,7 +4,7 @@ import json
 import re
 from typing import Any
 
-from app.intelligence import synthesize_timeline_intelligence
+from app.intelligence import fast_gemini_models, gemini_thinking_config, get_genai_client, synthesize_timeline_intelligence
 from app.store import new_id, now, settings
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -178,10 +178,11 @@ def _gemini_reply(
     latest_text: str,
 ) -> tuple[str, list[str]] | None:
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=settings.google_api_key)
+        client = get_genai_client()
+        if client is None:
+            return None
         prompt = json.dumps(
             {
                 "instructions": (
@@ -193,30 +194,38 @@ def _gemini_reply(
                 "latestGuestMessage": latest_text,
                 "openWorkItems": case_snapshot.get("workItems", []),
                 "evidence": evidence[:8],
-            }
+            },
+            separators=(",", ":"),
         )
-        resp = client.models.generate_content(
-            model=settings.gemini_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema={
-                    "type": "OBJECT",
-                    "properties": {
-                        "reply": {"type": "STRING"},
-                        "evidenceIds": {"type": "ARRAY", "items": {"type": "STRING"}},
-                    },
-                    "required": ["reply", "evidenceIds"],
-                },
-                temperature=0.1,
-            ),
-        )
-        if not resp.text:
-            return None
-        parsed = json.loads(resp.text)
-        valid = {str(e["evidenceId"]) for e in evidence}
-        cited = [eid for eid in parsed.get("evidenceIds", []) if eid in valid]
-        return str(parsed["reply"]), cited
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "reply": {"type": "STRING"},
+                "evidenceIds": {"type": "ARRAY", "items": {"type": "STRING"}},
+            },
+            "required": ["reply", "evidenceIds"],
+        }
+        for model_name in fast_gemini_models():
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                        temperature=0.1,
+                        max_output_tokens=1024,
+                        thinking_config=gemini_thinking_config(types),
+                    ),
+                )
+                if resp.text:
+                    parsed = json.loads(resp.text)
+                    valid = {str(e["evidenceId"]) for e in evidence}
+                    cited = [eid for eid in parsed.get("evidenceIds", []) if eid in valid]
+                    return str(parsed["reply"]), cited
+            except Exception:
+                continue
+        return None
     except Exception:
         return None
 
@@ -226,10 +235,11 @@ def _gemini_suggestion(
     evidence: list[dict[str, Any]],
 ) -> dict[str, Any] | None:
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=settings.google_api_key)
+        client = get_genai_client()
+        if client is None:
+            return None
         prompt = json.dumps(
             {
                 "instructions": (
@@ -239,28 +249,36 @@ def _gemini_suggestion(
                 ),
                 "question": question,
                 "evidence": evidence[:8],
-            }
+            },
+            separators=(",", ":"),
         )
-        resp = client.models.generate_content(
-            model=settings.gemini_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema={
-                    "type": "OBJECT",
-                    "properties": {
-                        "summary": {"type": "STRING"},
-                        "suggestedReply": {"type": "STRING"},
-                        "nextAction": {"type": "STRING"},
-                        "evidenceIds": {"type": "ARRAY", "items": {"type": "STRING"}},
-                    },
-                    "required": ["summary", "suggestedReply", "nextAction", "evidenceIds"],
-                },
-                temperature=0.1,
-            ),
-        )
-        if not resp.text:
-            return None
-        return json.loads(resp.text)
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "summary": {"type": "STRING"},
+                "suggestedReply": {"type": "STRING"},
+                "nextAction": {"type": "STRING"},
+                "evidenceIds": {"type": "ARRAY", "items": {"type": "STRING"}},
+            },
+            "required": ["summary", "suggestedReply", "nextAction", "evidenceIds"],
+        }
+        for model_name in fast_gemini_models():
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                        temperature=0.1,
+                        max_output_tokens=1024,
+                        thinking_config=gemini_thinking_config(types),
+                    ),
+                )
+                if resp.text:
+                    return json.loads(resp.text)
+            except Exception:
+                continue
+        return None
     except Exception:
         return None

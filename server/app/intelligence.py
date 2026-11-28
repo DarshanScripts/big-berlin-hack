@@ -3,9 +3,42 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from threading import Lock
 from typing import Any, Literal
 
 from .store import encode, now, settings, transaction
+
+_genai_lock = Lock()
+_genai_client_cache: tuple[str, Any] | None = None
+
+
+def get_genai_client():
+    global _genai_client_cache
+    key = settings.google_api_key
+    if not key:
+        return None
+    with _genai_lock:
+        if _genai_client_cache is not None and _genai_client_cache[0] == key:
+            return _genai_client_cache[1]
+        from google import genai
+
+        client = genai.Client(api_key=key)
+        _genai_client_cache = (key, client)
+        return client
+
+
+def fast_gemini_models() -> list[str]:
+    ordered: list[str] = []
+    for candidate in (settings.gemini_fast_model, settings.gemini_model):
+        if candidate and candidate not in ordered:
+            ordered.append(candidate)
+    return ordered
+
+
+def gemini_thinking_config(types_mod):
+    lvl_name = (settings.gemini_thinking_level or "LOW").strip().upper()
+    lvl = getattr(types_mod.ThinkingLevel, lvl_name, types_mod.ThinkingLevel.LOW)
+    return types_mod.ThinkingConfig(thinking_level=lvl)
 
 Cluster = Literal["arrivals", "repairs", "stay", "bookings"]
 Channel = Literal["gmail", "call", "transcript", "chat", "repair", "suggestion", "reservation", "update"]
@@ -218,54 +251,66 @@ def answer_employee_rag(
 
     if settings.google_api_key:
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=settings.google_api_key)
-            prompt = json.dumps({
-                "instructions": (
-                    "You are Arbio's Employee Operations RAG Copilot. Answer the employee's question concisely, "
-                    "accurately, and directly using ONLY the supplied ClickHouse knowledge passages, unit equipment, "
-                    "repair history, messages, and open work items. Prefer current equipment and repair records over "
-                    "older knowledge notes. Cite exact citation IDs used. If the employee asks to create a ticket, "
-                    "email a guest/contractor, call a contact, or schedule a follow-up, also include a structured "
-                    "proposedAction with concise title and detail."
-                ),
-                "scopeTitle": scope_title,
-                "history": (history or [])[-6:],
-                "question": question,
-                "openWorkItems": work_items[:6],
-                "citations": all_citations[:14],
-            })
-            resp = client.models.generate_content(
-                model=settings.gemini_model,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema={
-                        "type": "OBJECT",
-                        "properties": {
-                            "reply": {"type": "STRING"},
-                            "citationIds": {"type": "ARRAY", "items": {"type": "STRING"}},
-                            "suggestedNextStep": {"type": "STRING"},
-                        },
-                        "required": ["reply", "citationIds"],
+            client = get_genai_client()
+            if client is not None:
+                compact_citations = [
+                    {"id": c["id"], "label": c["label"], "excerpt": c["excerpt"][:190]}
+                    for c in all_citations[:10]
+                ]
+                prompt = json.dumps({
+                    "instructions": (
+                        "You are Arbio's Employee Operations RAG Copilot. Answer concisely in 1-3 sentences using ONLY "
+                        "the supplied ClickHouse knowledge passages, unit equipment, emails, repairs, messages, and "
+                        "open work items. Prefer current equipment/repair/email records over older knowledge notes. "
+                        "Cite exact citationIds used."
+                    ),
+                    "scopeTitle": scope_title,
+                    "history": (history or [])[-4:],
+                    "question": question,
+                    "openWorkItems": [
+                        {"kind": w.get("kind"), "status": w.get("status"), "team": w.get("ownerTeam"), "dueAt": w.get("dueAt")}
+                        for w in work_items[:4]
+                    ],
+                    "citations": compact_citations,
+                }, separators=(",", ":"))
+                schema = {
+                    "type": "OBJECT",
+                    "properties": {
+                        "reply": {"type": "STRING"},
+                        "citationIds": {"type": "ARRAY", "items": {"type": "STRING"}},
+                        "suggestedNextStep": {"type": "STRING"},
                     },
-                    temperature=0.1,
-                ),
-            )
-            if resp.text:
-                parsed = json.loads(resp.text)
-                valid = {c["id"]: c for c in all_citations}
-                used = [valid[cid] for cid in parsed.get("citationIds", []) if cid in valid]
-                if not used:
-                    used = all_citations[:3]
-                return {
-                    "reply": str(parsed["reply"]).strip(),
-                    "citations": used[:5],
-                    "suggestedNextStep": str(parsed.get("suggestedNextStep") or "").strip() or None,
-                    "source": "rag_llm",
+                    "required": ["reply", "citationIds"],
                 }
+                for model_name in fast_gemini_models():
+                    try:
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=prompt,
+                            config=types.GenerateContentConfig(
+                                response_mime_type="application/json",
+                                response_schema=schema,
+                                temperature=0.1,
+                                max_output_tokens=1024,
+                                thinking_config=gemini_thinking_config(types),
+                            ),
+                        )
+                        if resp.text:
+                            parsed = json.loads(resp.text)
+                            valid = {c["id"]: c for c in all_citations}
+                            used = [valid[cid] for cid in parsed.get("citationIds", []) if cid in valid]
+                            if not used:
+                                used = all_citations[:3]
+                            return {
+                                "reply": str(parsed["reply"]).strip(),
+                                "citations": used[:5],
+                                "suggestedNextStep": str(parsed.get("suggestedNextStep") or "").strip() or None,
+                                "source": "rag_llm",
+                            }
+                    except Exception:
+                        continue
         except Exception:
             pass
 
@@ -450,10 +495,11 @@ def _gemini_synthesize(
     active_call: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=settings.google_api_key)
+        client = get_genai_client()
+        if client is None:
+            return None
         prompt = json.dumps(
             {
                 "instructions": (
@@ -484,38 +530,45 @@ def _gemini_synthesize(
                 ],
             }
         )
-        resp = client.models.generate_content(
-            model=settings.gemini_model,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema={
-                    "type": "OBJECT",
-                    "properties": {
-                        "brief": {"type": "STRING"},
-                        "nextAction": {"type": "STRING"},
-                        "urgency": {"type": "STRING", "enum": ["critical", "assigned", "resolved"]},
-                        "items": {
-                            "type": "ARRAY",
-                            "items": {
-                                "type": "OBJECT",
-                                "properties": {
-                                    "id": {"type": "STRING"},
-                                    "snap": {"type": "STRING"},
-                                    "state": {"type": "STRING", "enum": ["critical", "assigned", "completed"]},
-                                },
-                                "required": ["id", "snap", "state"],
-                            },
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "brief": {"type": "STRING"},
+                "nextAction": {"type": "STRING"},
+                "urgency": {"type": "STRING", "enum": ["critical", "assigned", "resolved"]},
+                "items": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "id": {"type": "STRING"},
+                            "snap": {"type": "STRING"},
+                            "state": {"type": "STRING", "enum": ["critical", "assigned", "completed"]},
                         },
+                        "required": ["id", "snap", "state"],
                     },
-                    "required": ["brief", "nextAction", "urgency", "items"],
                 },
-                temperature=0.0,
-            ),
-        )
-        if not resp.text:
-            return None
-        return json.loads(resp.text)
+            },
+            "required": ["brief", "nextAction", "urgency", "items"],
+        }
+        for model_name in fast_gemini_models():
+            try:
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                        temperature=0.0,
+                        max_output_tokens=2048,
+                        thinking_config=gemini_thinking_config(types),
+                    ),
+                )
+                if resp.text:
+                    return json.loads(resp.text)
+            except Exception:
+                continue
+        return None
     except Exception:
         return None
 
