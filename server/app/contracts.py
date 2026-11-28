@@ -127,6 +127,8 @@ class OpsCase(GuestCase):
 
 class CaseQueueItem(CaseSummary):
     playbookId: str
+    title: str | None = None
+    cluster: Literal["arrivals", "repairs", "stay", "bookings"] | None = None
 
 
 class CasePage(Payload):

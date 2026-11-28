@@ -6,8 +6,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from .intelligence import classify_cluster
 from .outreach import safe_text
-from .situations import CLUSTERS
 from .store import encode, initialize, settings, transaction
 
 REVISION = "a7b21339410208ae14a84d1667c0942bbfe449f5"
@@ -48,8 +48,7 @@ def read_pack(path):
         ))
         add("situation", row["id"], None, meta["snapshotAt"], {
             "title": row["title"],
-            "brief": safe_text(row["whatIsGoingOn"]),
-            "cluster": CLUSTERS[row["id"]],
+            "cluster": classify_cluster(row["title"]),
             "units": names,
             "unitIds": refs["unitResourceIds"],
             "reservations": associated,
@@ -90,6 +89,8 @@ def read_pack(path):
                 add("message", message["id"], reservation["unitResourceId"], message["date"], {
                     "reservation": reservation["resourceId"],
                     "direction": "inbound" if message["isIncoming"] else "outbound",
+                    "channel": message.get("communicationType") or conversation.get("type") or "chat",
+                    "sentBy": message.get("sentBy"),
                     "text": re.sub(r"\b\d{4,8}\b", "[number]", safe_text(message.get("body")))[:1800],
                 })
     for row in read("knowledge"):

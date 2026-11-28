@@ -1,20 +1,22 @@
+import asyncio
 import json
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from .contracts import Payload
-from .store import Problem, transaction
-
-Cluster = Literal["arrivals", "repairs", "stay", "bookings"]
-
-CLUSTERS: dict[str, Cluster] = {
-    "S01": "repairs", "S02": "arrivals", "S03": "stay", "S04": "repairs",
-    "S05": "arrivals", "S06": "bookings", "S07": "bookings", "S08": "bookings",
-    "S09": "repairs", "S10": "stay", "S11": "stay", "S12": "stay",
-    "S13": "arrivals", "S14": "stay",
-}
+from .intelligence import (
+    Channel,
+    Cluster,
+    EventState,
+    Urgency,
+    classify_cluster,
+    normalize_channel,
+    source_label,
+    synthesize_timeline_intelligence,
+)
+from .store import Problem, append_event, encode, new_id, now, transaction
 
 
 class SituationRow(Payload):
@@ -23,35 +25,162 @@ class SituationRow(Payload):
     cluster: Cluster
     units: list[str]
     snapshotAt: datetime
+    liveCaseCount: int = 0
 
 
 class HistoryEvent(Payload):
     id: str
-    kind: Literal["message", "repair", "reservation"]
+    kind: Literal["case", "message", "call", "transcript", "repair", "update", "suggestion", "reservation"]
     timestamp: datetime
     title: str
     detail: str
+    channel: Channel | None = None
+    sourceLabel: str | None = None
+    state: EventState | None = None
+    snap: str | None = None
 
 
 class Situation(SituationRow):
     brief: str
+    nextAction: str
+    urgency: Urgency
+    briefSource: Literal["llm", "derived"]
+    liveCaseIds: list[str]
     events: list[HistoryEvent]
 
 
-def situation_router(staff):
-    router = APIRouter(prefix="/api/ops/situations", tags=["Staff workspace"])
+class FeedIngestRequest(Payload):
+    kind: Literal["message", "repair", "equipment", "reservation", "cleaning"]
+    unitId: str
+    reservationId: str | None = None
+    channel: str = "email"
+    direction: Literal["inbound", "outbound"] = "inbound"
+    title: str | None = None
+    text: str
+    effectiveAt: datetime | None = None
 
-    @router.get("", response_model=list[SituationRow])
+
+class FeedIngestResponse(Payload):
+    recordId: str
+    linkedCaseIds: list[str]
+
+
+def _collect_live_case_events(db, org: str, reservations: list[str], unit_ids: list[str]):
+    if not reservations and not unit_ids:
+        return [], [], [], None
+    rows = db.execute(
+        """SELECT id, snapshot FROM cases
+           WHERE org=? AND (
+             reservation IN (SELECT value FROM json_each(?))
+             OR unit IN (SELECT value FROM json_each(?))
+           ) ORDER BY id""",
+        (org, json.dumps(reservations), json.dumps(unit_ids)),
+    ).fetchall()
+    live_case_ids: list[str] = []
+    live_events: list[dict] = []
+    work_items: list[dict] = []
+    active_call = None
+    for row in rows:
+        case_id = row["id"]
+        live_case_ids.append(case_id)
+        snap = json.loads(row["snapshot"])
+        work_items.extend(snap.get("workItems", []))
+        if snap.get("activeCall"):
+            active_call = snap["activeCall"]
+        for msg in snap.get("messages", []):
+            is_in = msg.get("direction") in {"inbound", "guest"}
+            live_events.append({
+                "id": f"live-msg-{msg['messageId']}",
+                "kind": "message",
+                "timestamp": msg["occurredAt"],
+                "title": "Guest message" if is_in else "Support reply",
+                "detail": msg.get("text", ""),
+                "channel": "chat",
+                "sourceLabel": "Guest portal",
+                "state": "assigned" if is_in else "completed",
+            })
+        for ev in snap.get("evidence", []):
+            if ev.get("sourceType") in {"inbound_email", "technician_finding", "guest_confirmation"}:
+                raw_ch = "email" if ev["sourceType"] == "inbound_email" else "update"
+                live_events.append({
+                    "id": f"live-ev-{ev['evidenceId']}",
+                    "kind": "update",
+                    "timestamp": ev["effectiveAt"],
+                    "title": ev["sourceType"].replace("_", " ").title(),
+                    "detail": ev.get("excerpt", ""),
+                    "channel": normalize_channel(raw_ch, "update"),
+                    "sourceLabel": source_label(raw_ch, "update"),
+                    "state": "completed" if ev["sourceType"] == "guest_confirmation" else "critical" if ev["sourceType"] == "technician_finding" else "assigned",
+                })
+        for comm in snap.get("communications", []):
+            ch = comm.get("channel", "web")
+            status = comm.get("status", "")
+            live_events.append({
+                "id": f"live-comm-{comm['communicationId']}",
+                "kind": "call" if ch == "phone" else "update",
+                "timestamp": comm["updatedAt"],
+                "title": comm.get("purpose", "Outreach"),
+                "detail": f"{ch} · {status}",
+                "channel": normalize_channel(ch, "call" if ch == "phone" else "update"),
+                "sourceLabel": source_label(ch, "call" if ch == "phone" else "update"),
+                "state": "critical" if status in {"bounced", "failed"} else "completed" if status in {"delivered", "sent", "received", "update_conveyed"} else "assigned",
+            })
+        call_rows = db.execute(
+            "SELECT id, type, at, data FROM events WHERE case_id=? AND type IN ('transcript.segment','suggestion.updated','handoff.requested','call.state') ORDER BY seq",
+            (case_id,),
+        ).fetchall()
+        for ev_row in call_rows:
+            payload = json.loads(ev_row["data"])
+            if ev_row["type"] == "transcript.segment" and payload.get("isFinal"):
+                live_events.append({
+                    "id": f"live-tr-{ev_row['id']}",
+                    "kind": "transcript",
+                    "timestamp": payload.get("occurredAt") or ev_row["at"],
+                    "title": f"Call transcript · {payload.get('speaker', 'caller')}",
+                    "detail": payload.get("text", ""),
+                    "channel": "transcript",
+                    "sourceLabel": "Call transcript",
+                    "state": "assigned",
+                })
+            elif ev_row["type"] == "suggestion.updated":
+                live_events.append({
+                    "id": f"live-sug-{ev_row['id']}",
+                    "kind": "suggestion",
+                    "timestamp": payload.get("createdAt") or ev_row["at"],
+                    "title": "AI copilot insight",
+                    "detail": payload.get("summary", ""),
+                    "channel": "suggestion",
+                    "sourceLabel": "AI copilot",
+                    "state": "assigned",
+                })
+    return live_case_ids, live_events, work_items, active_call
+
+
+def situation_router(staff, same_origin):
+    router = APIRouter(prefix="/api/ops", tags=["Staff workspace"])
+
+    @router.get("/situations", response_model=list[SituationRow])
     def list_situations(user=Depends(staff)):
         with transaction() as db:
             rows = db.execute(
                 "SELECT id,effective_at,data FROM source_records WHERE org=? AND kind='situation' ORDER BY id",
                 (user["org"],),
             ).fetchall()
-        return [summary(row, json.loads(row["data"])) for row in rows]
+            case_rows = db.execute("SELECT reservation, unit FROM cases WHERE org=?", (user["org"],)).fetchall()
+        active_res = {r["reservation"] for r in case_rows}
+        active_units = {r["unit"] for r in case_rows}
+        result: list[SituationRow] = []
+        for row in rows:
+            item = json.loads(row["data"])
+            live_count = sum(
+                1 for r in case_rows
+                if r["reservation"] in set(item.get("reservations", [])) or r["unit"] in set(item.get("unitIds", []))
+            ) if (active_res or active_units) else 0
+            result.append(summary(row, item, live_count))
+        return result
 
-    @router.get("/{situation_id}", response_model=Situation)
-    def get_situation(situation_id: str, user=Depends(staff)):
+    @router.get("/situations/{situation_id}", response_model=Situation)
+    async def get_situation(situation_id: str, user=Depends(staff)):
         with transaction() as db:
             row = db.execute(
                 "SELECT id,effective_at,data FROM source_records WHERE org=? AND kind='situation' AND id=?",
@@ -70,25 +199,172 @@ def situation_router(staff):
                 (user["org"], json.dumps(item["reservations"]), json.dumps(item["unitIds"]),
                  json.dumps(item["reservations"])),
             ).fetchall()
-        events = []
+            equipment_rows = db.execute(
+                "SELECT data FROM source_records WHERE org=? AND kind='equipment' AND unit IN (SELECT value FROM json_each(?))",
+                (user["org"], json.dumps(item["unitIds"])),
+            ).fetchall()
+            live_case_ids, live_events, work_items, active_call = _collect_live_case_events(
+                db, user["org"], item["reservations"], item["unitIds"]
+            )
+
+        equipment = [json.loads(r["data"]) for r in equipment_rows]
+        raw_events: list[dict] = []
         for record in records:
             data = json.loads(record["data"])
             if record["kind"] == "message":
+                raw_channel = data.get("channel") or "chat"
                 title = "Guest message" if data["direction"] == "inbound" else "Support reply"
                 detail = data.get("text") or "Recorded conversation activity"
+                channel = normalize_channel(raw_channel, "message")
+                s_label = source_label(raw_channel, "message")
             elif record["kind"] == "reservation":
                 title = "Reservation created"
-                detail = " · ".join(filter(None, [data["listing"], data["channel"]]))
+                detail = " · ".join(filter(None, [data.get("listing"), data.get("channel")]))
+                channel = "reservation"
+                s_label = data.get("channel") or "Reservation"
             else:
-                title = data["name"]
-                detail = "Finished maintenance job"
-            events.append(HistoryEvent(id=record["id"], kind=record["kind"], timestamp=record["effective_at"],
-                                       title=title, detail=detail))
-        return Situation(**summary(row, item).model_dump(), brief=item["brief"], events=events)
+                title = data.get("name") or "Maintenance ticket"
+                status_name = data.get("statusName") or "Finished maintenance job"
+                detail = status_name
+                channel = "repair"
+                s_label = "Maintenance"
+            raw_events.append({
+                "id": record["id"],
+                "kind": record["kind"],
+                "timestamp": record["effective_at"],
+                "title": title,
+                "detail": detail,
+                "channel": channel,
+                "sourceLabel": s_label,
+            })
+
+        raw_events.extend(live_events)
+        raw_events.sort(key=lambda ev: str(ev["timestamp"]))
+
+        intel = await asyncio.to_thread(
+            synthesize_timeline_intelligence,
+            scope_key=f"situation:{user['org']}:{situation_id}",
+            title=item["title"],
+            events=raw_events,
+            work_items=work_items,
+            equipment=equipment,
+            active_call=active_call,
+            allow_llm=True,
+        )
+
+        intel_events = intel.get("events", {})
+        events = [
+            HistoryEvent(
+                id=ev["id"],
+                kind=ev["kind"],
+                timestamp=ev["timestamp"],
+                title=ev["title"],
+                detail=ev["detail"],
+                channel=intel_events.get(ev["id"], {}).get("channel") or ev.get("channel"),
+                sourceLabel=ev.get("sourceLabel"),
+                state=intel_events.get(ev["id"], {}).get("state") or ev.get("state"),
+                snap=intel_events.get(ev["id"], {}).get("snap"),
+            )
+            for ev in raw_events
+        ]
+
+        base = summary(row, item, len(live_case_ids))
+        return Situation(
+            **base.model_dump(),
+            brief=intel["brief"],
+            nextAction=intel["nextAction"],
+            urgency=intel["urgency"],
+            briefSource=intel["source"],
+            liveCaseIds=live_case_ids,
+            events=events,
+        )
+
+    @router.post("/feeds/ingest", response_model=FeedIngestResponse, status_code=201)
+    def ingest_live_feed(body: FeedIngestRequest, request: Request, user=Depends(staff)):
+        same_origin(request)
+        record_id = f"feed-{new_id()[:12]}"
+        effective_at = (body.effectiveAt or now()).isoformat()
+        linked_cases: list[str] = []
+        with transaction(write=True) as db:
+            if body.kind == "message":
+                data = {
+                    "reservation": body.reservationId or "",
+                    "direction": body.direction,
+                    "channel": body.channel,
+                    "text": body.text,
+                }
+            elif body.kind == "repair":
+                data = {"name": body.title or body.text[:80], "department": "maintenance", "statusName": body.text}
+            elif body.kind == "equipment":
+                data = {"name": body.title or "Equipment update", "description": body.text}
+            elif body.kind == "reservation":
+                data = {"listing": body.title or body.unitId, "channel": body.channel}
+            else:
+                data = {"name": body.title or "Cleaning update", "department": "housekeeping", "statusName": body.text}
+            db.execute(
+                "INSERT INTO source_records VALUES (?,?,?,?,?,?)",
+                (user["org"], body.kind, record_id, body.unitId, effective_at, encode(data)),
+            )
+            matching_cases = db.execute(
+                "SELECT id, snapshot FROM cases WHERE org=? AND (unit=? OR (? IS NOT NULL AND reservation=?))",
+                (user["org"], body.unitId, body.reservationId, body.reservationId),
+            ).fetchall()
+            for crow in matching_cases:
+                snap = json.loads(crow["snapshot"])
+                if snap.get("status") == "closed":
+                    continue
+                if body.kind == "message" and body.channel.lower() in {"email", "gmail"}:
+                    snap["evidence"].append({
+                        "evidenceId": f"ev-{record_id}",
+                        "sourceType": "inbound_email",
+                        "sourceRecordId": record_id,
+                        "scope": "unit",
+                        "scopeId": body.unitId,
+                        "effectiveAt": effective_at,
+                        "excerpt": body.text,
+                        "visibility": "staff",
+                    })
+                    snap["communications"].append({
+                        "communicationId": f"comm-{record_id}",
+                        "channel": "email",
+                        "purpose": body.title or "Inbound Gmail",
+                        "status": "received",
+                        "updatedAt": effective_at,
+                    })
+                elif body.kind == "message":
+                    snap["messages"].append({
+                        "messageId": record_id,
+                        "direction": body.direction,
+                        "text": body.text,
+                        "occurredAt": effective_at,
+                    })
+                else:
+                    snap["evidence"].append({
+                        "evidenceId": f"ev-{record_id}",
+                        "sourceType": body.kind,
+                        "sourceRecordId": record_id,
+                        "scope": "unit",
+                        "scopeId": body.unitId,
+                        "effectiveAt": effective_at,
+                        "excerpt": body.text,
+                        "visibility": "staff",
+                    })
+                snap["version"] += 1
+                db.execute("UPDATE cases SET snapshot=? WHERE id=?", (encode(snap), crow["id"]))
+                append_event(db, crow["id"], "case.updated", {"reason": "live_feed", "version": snap["version"]})
+                linked_cases.append(crow["id"])
+        return FeedIngestResponse(recordId=record_id, linkedCaseIds=linked_cases)
 
     return router
 
 
-def summary(row, item):
-    return SituationRow(id=row["id"], title=item["title"], cluster=item["cluster"],
-                        units=item["units"], snapshotAt=row["effective_at"])
+def summary(row, item, live_case_count: int = 0):
+    cluster = item.get("cluster") or classify_cluster(item["title"])
+    return SituationRow(
+        id=row["id"],
+        title=item["title"],
+        cluster=cluster,
+        units=item["units"],
+        snapshotAt=row["effective_at"],
+        liveCaseCount=live_case_count,
+    )

@@ -10,6 +10,7 @@ import { OpsBoard } from './ops-board'
 import { OpsSituation } from './ops-situation'
 import { CaseTimeline } from './case-timeline'
 import type { TimelineEvent } from './case-timeline'
+import type { TimelineIntel } from './ops-data'
 
 const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
@@ -76,7 +77,7 @@ function StaffQueue() {
 				{cases.error && <p role="alert">{cases.error}</p>}
 				{cases.data ? sorted.length ? <ul className="records">
 					{sorted.map(item => <li key={item.caseId}>
-						<a className="case-link" href={caseHref(item.caseId)}><strong>{item.playbookId === 'S09' ? 'Internet connectivity' : item.playbookId === 'S01' ? 'Heating repair' : item.caseId}</strong>
+						<a className="case-link" href={caseHref(item.caseId)}><strong>{item.title ?? (item.playbookId === 'S09' ? 'Internet connectivity' : item.playbookId === 'S01' ? 'Heating repair' : item.caseId)}</strong>
 							<span className={'badge ' + item.status}>{item.status}</span></a>
 						<p>{item.ownerTeam}</p>
 						{item.nextUpdateAt && <p className="muted">{item.status !== 'closed' && Date.parse(item.nextUpdateAt) < now ? 'Overdue' : 'Next update'} · {formatTime(item.nextUpdateAt)}</p>}
@@ -170,14 +171,16 @@ function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSeg
 
 function StaffWorkspace({ caseId }: { caseId: string }) {
 	const live = useStaffCase(caseId)
+	const [caseIntel, setCaseIntel] = useState<TimelineIntel>()
 	const item = live.snapshot
 	const call = live.call
 	const waiting = call?.mode === 'handoff_pending'
 	const connected = call?.mode === 'staff_assist' || call?.mode === 'staff_only'
 	const lookup = connected && (!call.state || call.state === 'connected') ? call.callId : undefined
-	const brief = call?.summary
+	const brief = call?.summary ?? caseIntel?.brief
 	const events: TimelineEvent[] = [...live.signals]
 	const blockers = item?.workItems.filter(work => work.blocking && work.status !== 'done') ?? []
+	const caseTitle = item?.workItems[0]?.kind ?? 'Support case'
 	if (item) {
 		const first = item.messages[0]
 		if (first) events.push({
@@ -194,22 +197,39 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		})))
 		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email'].includes(source.sourceType))
 			.map((source): TimelineEvent => ({
-				id: source.evidenceId, kind: 'update', timestamp: source.effectiveAt,
-				title: source.sourceType.replaceAll('_', ' '), detail: source.excerpt,
+				id: source.evidenceId,
+				kind: 'update',
+				channel: source.sourceType === 'inbound_email' ? 'gmail' : undefined,
+				state: source.sourceType === 'guest_confirmation' ? 'completed' : source.sourceType === 'technician_finding' ? 'critical' : 'assigned',
+				timestamp: source.effectiveAt,
+				title: source.sourceType.replaceAll('_', ' '),
+				detail: source.excerpt,
 			})))
 		events.push(...item.communications.map((communication): TimelineEvent => ({
-			id: communication.communicationId, kind: 'update', timestamp: communication.updatedAt,
-			title: communication.purpose, detail: communication.channel + ' · ' + communication.status,
+			id: communication.communicationId,
+			kind: communication.channel === 'phone' ? 'call' : 'update',
+			channel: communication.channel === 'email' ? 'gmail' : communication.channel === 'phone' ? 'call' : 'chat',
+			state: communication.status === 'bounced' || communication.status === 'failed'
+				? 'critical'
+				: communication.status === 'delivered' || communication.status === 'sent' || communication.status === 'received'
+					? 'completed'
+					: 'assigned',
+			timestamp: communication.updatedAt,
+			title: communication.purpose,
+			detail: communication.channel + ' · ' + communication.status,
 		})))
 	}
 	events.push(...live.segments.filter(segment => segment.isFinal).map((segment): TimelineEvent => ({
-		id: segment.segmentId, kind: 'transcript', timestamp: segment.occurredAt,
+		id: segment.segmentId, kind: 'transcript', channel: 'transcript', state: 'assigned', timestamp: segment.occurredAt,
 		title: 'Call transcript · ' + segment.speaker, detail: segment.text,
 	})))
 	if (live.latestSuggestion) events.push({
-		id: live.latestSuggestion.suggestionId, kind: 'suggestion', timestamp: live.latestSuggestion.createdAt,
+		id: live.latestSuggestion.suggestionId, kind: 'suggestion', channel: 'suggestion', state: 'assigned', timestamp: live.latestSuggestion.createdAt,
 		title: 'Assist suggestion', detail: live.latestSuggestion.summary,
 	})
+	const callSegments = live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))
+	const activeSuggestion = live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined
+	const voiceActive = Boolean(call && call.mode !== 'ended')
 	return <>
 		<a className="back" href="/ops">Back to overview</a>
 		<div className="workspace-title">
@@ -219,7 +239,31 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		{live.error && <p role="alert">{live.error}</p>}
 		{item ? <>
 			<CaseFacts item={item} />
-			<CaseTimeline events={events} context={<>
+			<CaseTimeline
+				events={events}
+				scopeId={item.caseId}
+				caseId={item.caseId}
+				title={caseTitle}
+				onIntel={setCaseIntel}
+				context={<div className="voice-studio-stack">
+				<section className={'card voice-studio-card call-card' + (voiceActive ? ' voice-active' : '')}>
+					<div className="voice-studio-head">
+						<span className={'voice-orb' + (voiceActive ? ' pulsing' : '')} aria-hidden="true" />
+						<div>
+							<h2>{waiting ? 'Pending call offer' : 'Voice agent · Human in the loop'}</h2>
+							<p className="muted">{call ? 'Live telephony & AI copilot' : caseIntel?.source === 'llm' ? 'Live Gemini case brief' : 'Voice agent on standby'}</p>
+						</div>
+					</div>
+					{voiceActive && <div className="voice-waves" aria-hidden="true"><span /><span /><span /><span /><span /></div>}
+					{brief && <p className="studio-brief">{brief}</p>}
+					{!call && caseIntel?.nextAction && <div className="studio-action-block">
+						<span className="studio-action-label">Recommended next step</span>
+						<p>{caseIntel.nextAction}</p>
+					</div>}
+					{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
+					{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active call.</p>}
+				</section>
+				<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />
 				<section className="card timeline-followup">
 					<h2>Follow-up & verification</h2>
 					<dl>
@@ -231,13 +275,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 							: 'Awaiting confirmation or guest update'}</dd>
 					</dl>
 				</section>
-				<section className="card call-card">
-					<h2>{waiting ? 'Pending call offer' : 'Call'}</h2>
-					{brief && <p>{brief}</p>}
-					{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
-					{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p>No active call.</p>}
-				</section>
-			</>} />
+			</div>} />
 			<div className="desk-grid">
 				<div>
 					<section className="card"><h2>Guest conversation</h2>
@@ -247,8 +285,6 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 				</div>
 				<div>
 					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
-					<LiveNotes segments={live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))}
-						suggestion={live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined} evidence={item.evidence} />
 				</div>
 			</div>
 		</> : !live.error && <p role="status">Loading case workspace…</p>}

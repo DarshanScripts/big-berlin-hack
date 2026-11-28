@@ -42,7 +42,11 @@ export const suggestion = z.object({
 	suggestionId: z.string(), caseId: z.string(), callId: z.string(), basedOnSegmentId: z.string().nullable(),
 	summary: z.string(), suggestedReply: z.string(), nextAction: z.string(), evidenceIds: z.array(z.string()), createdAt: stamp,
 })
-export const caseSummary = guestCase.omit({ messages: true }).extend({ playbookId: z.string().optional() })
+export const caseSummary = guestCase.omit({ messages: true }).extend({
+	playbookId: z.string().optional(),
+	title: z.string().optional(),
+	cluster: z.enum(['arrivals', 'repairs', 'stay', 'bookings']).optional(),
+})
 export const opsCase = guestCase.extend({
 	version: z.number().int(), replyOwner: z.enum(['assistant', 'staff']).optional(),
 	attempts: z.array(attempt), evidence: z.array(evidence), workItems: z.array(work), communications: z.array(communication),

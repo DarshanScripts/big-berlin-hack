@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import contracts as c, outreach
+from .intelligence import Channel, EventState, Urgency, classify_cluster, derive_case_title, synthesize_timeline_intelligence
 from .situations import situation_router
 from .store import (
     Problem, append_event, digest, encode, initialize, new_id, now, replay, settings, transaction,
@@ -104,7 +105,7 @@ def staff(user=Depends(identity)):
     return user
 
 
-app.include_router(situation_router(staff))
+app.include_router(situation_router(staff, same_origin))
 
 
 @app.post("/api/session/enroll", status_code=204)
@@ -273,10 +274,18 @@ def list_cases(status: c.Status | None = None, ownerTeam: str | None = None,
                         json_extract(snapshot,'$.nextUpdateAt'), id LIMIT ? OFFSET ?""",
             (user["org"], user["team"], status, status, ownerTeam, ownerTeam, user["team"], limit + 1, cursor),
         ).fetchall()
-    items = [c.CaseQueueItem.model_validate({
-        **{key: json.loads(row["snapshot"])[key] for key in c.CaseSummary.model_fields},
-        "playbookId": row["playbook"],
-    }) for row in rows[:limit]]
+    items = []
+    for row in rows[:limit]:
+        snap = json.loads(row["snapshot"])
+        title = derive_case_title(snap.get("workItems", []), snap.get("messages", []))
+        texts = [m.get("text", "") for m in snap.get("messages", [])]
+        work_kinds = [w.get("kind", "") for w in snap.get("workItems", [])]
+        items.append(c.CaseQueueItem.model_validate({
+            **{key: snap[key] for key in c.CaseSummary.model_fields},
+            "playbookId": row["playbook"],
+            "title": title,
+            "cluster": classify_cluster(title, texts, work_kinds),
+        }))
     return c.CasePage(items=items, nextCursor=str(cursor + limit) if len(rows) > limit else None)
 
 
@@ -621,6 +630,84 @@ class History(c.Payload):
     months: list[HistoryMonth]
     groups: list[HistoryGroup]
     reservations: int
+
+
+class TimelineLabelInput(c.Payload):
+    id: str
+    kind: str
+    title: str
+    detail: str = ""
+    timestamp: str = ""
+    channel: str | None = None
+    state: str | None = None
+
+
+class TimelineLabelsRequest(c.Payload):
+    events: list[TimelineLabelInput]
+
+
+class TimelineLabelsResponse(c.Payload):
+    labels: dict[str, str]
+
+
+class TimelineIntelRequest(c.Payload):
+    scopeId: str
+    title: str
+    caseId: str | None = None
+    events: list[TimelineLabelInput]
+
+
+class TimelineEventIntel(c.Payload):
+    snap: str
+    state: EventState
+    channel: Channel
+
+
+class TimelineIntelResponse(c.Payload):
+    brief: str
+    nextAction: str
+    urgency: Urgency
+    source: Literal["llm", "derived"]
+    events: dict[str, TimelineEventIntel]
+
+
+@app.post("/api/ops/timeline-labels", response_model=TimelineLabelsResponse)
+async def timeline_labels(body: TimelineLabelsRequest, request: Request, user=Depends(staff)):
+    same_origin(request)
+    from .voice.playbooks import snap_timeline_labels
+
+    payload = [item.model_dump() for item in body.events[:40]]
+    labels = await asyncio.to_thread(snap_timeline_labels, payload)
+    return TimelineLabelsResponse(labels=labels)
+
+
+@app.post("/api/ops/timeline-intel", response_model=TimelineIntelResponse)
+async def timeline_intel(body: TimelineIntelRequest, request: Request, user=Depends(staff)):
+    same_origin(request)
+    work_items: list[dict] = []
+    equipment: list[dict] = []
+    active_call = None
+    if body.caseId:
+        with transaction() as db:
+            row, snap = case_record(db, body.caseId, user)
+            work_items = snap.get("workItems", [])
+            active_call = snap.get("activeCall")
+            eq_rows = db.execute(
+                "SELECT data FROM source_records WHERE org=? AND kind='equipment' AND unit=?",
+                (user["org"], row["unit"]),
+            ).fetchall()
+            equipment = [json.loads(r["data"]) for r in eq_rows]
+    result = await asyncio.to_thread(
+        synthesize_timeline_intelligence,
+        scope_key=f"intel:{user['org']}:{body.scopeId}",
+        title=body.title,
+        events=[item.model_dump() for item in body.events[:40]],
+        work_items=work_items,
+        equipment=equipment,
+        active_call=active_call,
+        allow_llm=True,
+    )
+    return TimelineIntelResponse.model_validate(result)
 
 
 @app.get("/api/ops/history", response_model=History)
