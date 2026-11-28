@@ -6,7 +6,10 @@ import { errorText, formatTime, usePoll } from './hooks'
 import { CallControls } from './staff-call'
 import { StaffActions } from './staff-actions'
 import { useStaffCase } from './staff-live'
-import { OpsHistory } from './ops-history'
+import { OpsBoard } from './ops-board'
+import { OpsSituation } from './ops-situation'
+import { CaseTimeline } from './case-timeline'
+import type { TimelineEvent } from './case-timeline'
 
 const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
@@ -63,8 +66,10 @@ function StaffQueue() {
 	}), [cases.data])
 
 	return <>
-		<PageTitle focus={false}>Support desk</PageTitle>
-		{import.meta.env.MODE !== 'fixtures' && <a className="back" href="/ops/history">Arbio activity</a>}
+		<div className="ops-page-header">
+			<PageTitle focus={false}>Case queue & handoffs</PageTitle>
+			<a className="text-link" href="/ops">Case overview</a>
+		</div>
 		<div className="desk-grid">
 			<section className="card">
 				<h2>Case queue</h2>
@@ -171,8 +176,42 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 	const connected = call?.mode === 'staff_assist' || call?.mode === 'staff_only'
 	const lookup = connected && (!call.state || call.state === 'connected') ? call.callId : undefined
 	const brief = call?.summary
+	const events: TimelineEvent[] = [...live.signals]
+	const blockers = item?.workItems.filter(work => work.blocking && work.status !== 'done') ?? []
+	if (item) {
+		const first = item.messages[0]
+		if (first) events.push({
+			id: 'open-' + item.caseId, kind: 'case', timestamp: first.occurredAt,
+			title: 'Case opened', detail: '',
+		})
+		events.push(...item.messages.map((message): TimelineEvent => ({
+			id: message.messageId, kind: 'message', timestamp: message.occurredAt,
+			title: message.direction === 'inbound' || message.direction === 'guest' ? 'Guest message' : 'Support reply',
+			detail: message.text,
+		})))
+		events.push(...item.attempts.map((attempt): TimelineEvent => ({
+			id: attempt.eventId, kind: 'repair', timestamp: attempt.occurredAt, title: attempt.summary, detail: '',
+		})))
+		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email'].includes(source.sourceType))
+			.map((source): TimelineEvent => ({
+				id: source.evidenceId, kind: 'update', timestamp: source.effectiveAt,
+				title: source.sourceType.replaceAll('_', ' '), detail: source.excerpt,
+			})))
+		events.push(...item.communications.map((communication): TimelineEvent => ({
+			id: communication.communicationId, kind: 'update', timestamp: communication.updatedAt,
+			title: communication.purpose, detail: communication.channel + ' · ' + communication.status,
+		})))
+	}
+	events.push(...live.segments.filter(segment => segment.isFinal).map((segment): TimelineEvent => ({
+		id: segment.segmentId, kind: 'transcript', timestamp: segment.occurredAt,
+		title: 'Call transcript · ' + segment.speaker, detail: segment.text,
+	})))
+	if (live.latestSuggestion) events.push({
+		id: live.latestSuggestion.suggestionId, kind: 'suggestion', timestamp: live.latestSuggestion.createdAt,
+		title: 'Assist suggestion', detail: live.latestSuggestion.summary,
+	})
 	return <>
-		<a className="back" href="/ops">Back to queues</a>
+		<a className="back" href="/ops">Back to overview</a>
 		<div className="workspace-title">
 			<PageTitle>Case workspace</PageTitle>
 			<span role="status" className="badge">{live.connection === 'live' ? 'Live updates' : live.connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
@@ -180,21 +219,34 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		{live.error && <p role="alert">{live.error}</p>}
 		{item ? <>
 			<CaseFacts item={item} />
+			<CaseTimeline events={events} context={<>
+				<section className="card timeline-followup">
+					<h2>Follow-up & verification</h2>
+					<dl>
+						<dt>Next reminder</dt>
+						<dd>{item.nextUpdateAt ? formatTime(item.nextUpdateAt) : '—'}</dd>
+						<dt>Verification</dt>
+						<dd>{item.status === 'closed' ? 'Case closed' : blockers.length
+							? blockers.length + ' blocking work ' + (blockers.length === 1 ? 'item' : 'items')
+							: 'Awaiting confirmation or guest update'}</dd>
+					</dl>
+				</section>
+				<section className="card call-card">
+					<h2>{waiting ? 'Pending call offer' : 'Call'}</h2>
+					{brief && <p>{brief}</p>}
+					{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
+					{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p>No active call.</p>}
+				</section>
+			</>} />
 			<div className="desk-grid">
 				<div>
 					<section className="card"><h2>Guest conversation</h2>
 						{item.messages.length ? <Conversation messages={item.messages} /> : <p>No messages yet.</p>}
 					</section>
-					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
 					<CaseRecords item={item} />
 				</div>
 				<div>
-					<section className="card call-card">
-						<h2>{waiting ? 'Pending call offer' : 'Call'}</h2>
-						{brief && <p>{brief}</p>}
-						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
-						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p>No active call.</p>}
-					</section>
+					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
 					<LiveNotes segments={live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))}
 						suggestion={live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined} evidence={item.evidence} />
 				</div>
@@ -204,9 +256,11 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 }
 
 export function StaffPage({ path }: { path: string }) {
-	if (path === '/ops/history') return <OpsHistory />
-	const id = path.match(/^\/ops\/cases\/([^/]+)$/)?.[1]
-	return id ? <StaffWorkspace caseId={decodeURIComponent(id)} /> : <StaffQueue />
+	if (path === '/ops/queue') return <StaffQueue />
+	const scenarioId = path.match(/^\/ops\/situations\/([^/]+)$/)?.[1]
+	if (scenarioId) return <OpsSituation id={decodeURIComponent(scenarioId)} />
+	const caseId = path.match(/^\/ops\/cases\/([^/]+)$/)?.[1]
+	return caseId ? <StaffWorkspace caseId={decodeURIComponent(caseId)} /> : <OpsBoard />
 }
 
 export function Enrollment() {

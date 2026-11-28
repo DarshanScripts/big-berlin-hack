@@ -104,3 +104,18 @@ def test_s01_voice_handoff_keeps_case_open(imported):
         assert response.json()["state"] == "ringing"
         assert staff.post("/api/internal/voice/jobs/claim", headers=VOICE).json()["kind"] == "accept_call"
         assert staff.get(path).json()["status"] == "open"
+
+
+def test_scenario_board_loads_scoped_history(imported):
+    with TestClient(app) as staff, TestClient(app) as guest:
+        login(staff, "staff")
+        login(guest, "guest", S01)
+        assert guest.get("/api/ops/situations").status_code == 403
+        scenarios = staff.get("/api/ops/situations").json()
+        assert len(scenarios) == 14
+        assert {item["cluster"] for item in scenarios} == {"arrivals", "repairs", "stay", "bookings"}
+        s01 = staff.get("/api/ops/situations/S01").json()
+        assert s01["title"] == "The heating stops on a cold Saturday"
+        assert {event["kind"] for event in s01["events"]} == {"message", "repair", "reservation"}
+        assert all(event["timestamp"] <= s01["snapshotAt"] for event in s01["events"])
+        assert staff.get("/api/ops/situations/unknown").status_code == 404

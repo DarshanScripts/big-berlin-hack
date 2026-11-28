@@ -1,10 +1,10 @@
 # Arbio case service
 
-The case service owns enrollment, case state, evidence, work, communications and the staff event stream. It imports the challenge snapshot at `a7b21339410208ae14a84d1667c0942bbfe449f5`. Arbio describes the dataset as synthetic. The activity dashboard counts records from that dataset. It does not infer clusters from embeddings.
+The case service owns enrollment, case state, evidence, work, communications and the staff event stream. It imports the challenge snapshot at `a7b21339410208ae14a84d1667c0942bbfe449f5`. Arbio describes the dataset as synthetic. The staff overview groups imported situations by issue type and links to their timestamped reservations, conversations, and repairs.
 
 ## Local run
 
-Set `APP_ORIGIN=http://127.0.0.1:5173` in the root `.env` for local use. See `.env.example` for provider settings. Use separate credentials and a separate database for deployment. From the repository root:
+The local launcher uses `http://127.0.0.1:5173` as the browser origin. Set `APP_ORIGIN` in the shell when starting behind a different origin. See `.env.example` for provider settings. Use separate credentials and a separate database for deployment. From the repository root:
 
 ```sh
 mkdir -p var
@@ -14,16 +14,16 @@ git -C var/arbio-pack checkout --detach a7b21339410208ae14a84d1667c0942bbfe449f5
 ./restart.sh --live
 ```
 
-Issue separate enrollment links for guest and staff. Open links in separate browser profiles because the session cookie is shared on one origin. Select Support desk on staff enrollment. The staff desk links to **Arbio activity**. The case queue fills as guests submit reports.
+Issue separate enrollment links for guest and staff. Open links in separate browser profiles because the session cookie is shared on one origin. Select Support desk on staff enrollment. The staff overview at `/ops` shows the 14 imported scenarios and any active cases. Open a plot point or table row for its timeline. **Case queue & handoffs** opens the queue as guests submit reports.
 
 ```sh
-(cd server && uv run python -m app.enroll guest --reservation rsv-3eeb36b503f1)
-(cd server && uv run python -m app.enroll staff --org 7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f)
+(cd server && APP_ORIGIN=http://127.0.0.1:5173 uv run python -m app.enroll guest --reservation rsv-3eeb36b503f1)
+(cd server && APP_ORIGIN=http://127.0.0.1:5173 uv run python -m app.enroll staff --org 7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f)
 ```
 
 Add `--phone` when issuing staff enrollment for a real transfer. Use `python -m app.contacts RESERVATION guest --email ADDRESS` to register a team-controlled guest email for outreach. Use a distinct contact ID for each approved contractor. The importer never registers addresses or phone numbers from the source pack as outreach destinations.
 
-The import stores sanitized operational records in SQLite. The opt-in `python -m app.import_pack --clickhouse` also writes revision-keyed history to the configured ClickHouse database and generates Gemini embeddings when configured. Run against a database designated for this project. Staff charts read the SQLite snapshot. The voice evidence endpoint uses scoped ClickHouse search when available and falls back to case evidence otherwise.
+The import stores sanitized operational records in SQLite. The opt-in `python -m app.import_pack --clickhouse` also writes revision-keyed history to the configured ClickHouse database and generates Gemini embeddings when configured. Run against a database designated for this project. The scenario plot and historical timelines read the SQLite snapshot. The voice evidence endpoint uses scoped ClickHouse search when available and falls back to case evidence otherwise.
 
 ## Shared voice contract
 

@@ -14,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import contracts as c, outreach
+from .situations import situation_router
 from .store import (
     Problem, append_event, digest, encode, initialize, new_id, now, replay, settings, transaction,
 )
@@ -88,6 +89,9 @@ def staff(user=Depends(identity)):
     if user["role"] != "staff":
         raise Problem(403, "role", "A staff session is required.")
     return user
+
+
+app.include_router(situation_router(staff))
 
 
 @app.post("/api/session/enroll", status_code=204)

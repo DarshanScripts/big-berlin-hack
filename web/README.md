@@ -30,6 +30,6 @@ npm run e2e
 
 ## Backend handoff
 
-Use the [case service runbook](../server/README.md) for dataset import, enrollment, and live mode. Staff can open **Arbio activity** from the support desk to see the monthly activity timeline and unit plot. Both use the imported challenge dataset. The plot groups units into ranges of message and finished repair counts.
+Use the [case service runbook](../server/README.md) for dataset import, enrollment, and live mode. The staff overview at `/ops` groups real records from the imported challenge dataset into four issue types. Open a dot or table row to inspect its date and time timeline. The staff call and work controls remain available for active cases.
 
 FastAPI serves the current OpenAPI contract. See the case service runbook for the voice integration endpoints and provider requirements.

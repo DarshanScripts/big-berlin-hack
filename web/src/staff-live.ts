@@ -5,6 +5,7 @@ import type { CallState, OpsCase, StaffEvent, Suggestion, TranscriptSegment } fr
 import { errorText } from './hooks'
 
 import { mergeSegment } from './transcript'
+import type { TimelineEvent } from './case-timeline'
 
 const eventTypes = ['case.updated', 'handoff.requested', 'call.state', 'transcript.segment', 'suggestion.updated']
 
@@ -15,6 +16,7 @@ export function useStaffCase(caseId: string) {
 	const [segments, setSegments] = useState<TranscriptSegment[]>([])
 	const [suggestion, setSuggestion] = useState<Suggestion>()
 	const [call, setCall] = useState<CallState>()
+	const [signals, setSignals] = useState<TimelineEvent[]>([])
 	const requestSequence = useRef({ value: 0 })
 
 	const refresh = useCallback(async () => {
@@ -53,7 +55,19 @@ export function useStaffCase(caseId: string) {
 			switch (event.type) {
 				case 'case.updated': reload(); break
 				case 'handoff.requested':
-				case 'call.state': syncCall(event.data); reload(); break
+				case 'call.state': {
+					const state = event.data
+					const id = event.eventId
+					const title = event.type === 'handoff.requested' ? 'Handoff requested'
+						: state.state ? 'Call ' + state.state
+						: state.mode === 'staff_only' ? 'Staff-only call' : 'Call state updated'
+					if (id) setSignals(current => current.some(signal => signal.id === id) ? current : [
+						...current, { id, kind: 'call', timestamp: event.occurredAt, title, detail: state.summary ?? '' },
+					])
+					syncCall(state)
+					reload()
+					break
+				}
 				case 'transcript.segment': setSegments(current => mergeSegment(current, event.data)); break
 				case 'suggestion.updated': setSuggestion(current => !current || event.data.createdAt >= current.createdAt ? event.data : current); break
 			}
@@ -104,5 +118,5 @@ export function useStaffCase(caseId: string) {
 	const shownCall = active && (!call || active.callId !== call.callId || active.version > call.version) ? active : call ?? active
 	const savedSuggestion = snapshot?.latestSuggestion
 	const latestSuggestion = savedSuggestion && (!suggestion || savedSuggestion.createdAt > suggestion.createdAt) ? savedSuggestion : suggestion
-	return { snapshot, error, refresh, connection, segments, latestSuggestion, call: shownCall, syncCall, refreshCall }
+	return { snapshot, error, refresh, connection, segments, signals, latestSuggestion, call: shownCall, syncCall, refreshCall }
 }
