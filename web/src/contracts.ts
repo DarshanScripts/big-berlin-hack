@@ -1,0 +1,79 @@
+import { z } from 'zod'
+
+const stamp = z.iso.datetime({ offset: true })
+export const status = z.enum(['open', 'waiting', 'closed'])
+export const workStatus = z.enum(['open', 'waiting', 'done'])
+const message = z.object({ messageId: z.string(), direction: z.string(), text: z.string(), occurredAt: stamp })
+export const guestCase = z.object({
+	caseId: z.string(), status, ownerTeam: z.string(), nextUpdateAt: stamp.nullable(), messages: z.array(message),
+})
+export const phoneCode = z.object({
+	code: z.string(), dialNumber: z.string().regex(/^\+?[1-9]\d{6,14}$/), expiresAt: stamp,
+})
+export const turnReceipt = z.object({ eventId: z.string(), caseId: z.string() })
+export type GuestCase = z.infer<typeof guestCase>
+
+export const callMode = z.enum(['intake', 'autonomous', 'handoff_pending', 'staff_assist', 'staff_only', 'ended'])
+export const callReceipt = z.object({ callId: z.string(), caseId: z.string().nullable().optional(), mode: callMode, version: z.number().int() })
+export const callState = callReceipt.extend({
+	state: z.enum(['ringing', 'connected', 'failed', 'callback', 'ended']).optional(),
+	terminalReason: z.string().nullish(), summary: z.string().optional(), evidenceIds: z.array(z.string()).optional(),
+})
+export const callOffer = callState.extend({
+	caseId: z.string().nullable(), summary: z.string(), evidenceIds: z.array(z.string()),
+})
+const evidence = z.object({
+	evidenceId: z.string(), sourceType: z.string(), sourceRecordId: z.string(),
+	scope: z.string(), scopeId: z.string(), effectiveAt: stamp, excerpt: z.string(), visibility: z.enum(['guest', 'staff']),
+})
+const work = z.object({
+	workId: z.string(), incidentId: z.string(), scope: z.enum(['reservation', 'unit', 'building']),
+	scopeId: z.string(), kind: z.string(), ownerTeam: z.string(), status: workStatus, dueAt: stamp, blocking: z.boolean(),
+})
+const communication = z.object({
+	communicationId: z.string(), channel: z.enum(['web', 'phone', 'email']), purpose: z.string(), status: z.string(), updatedAt: stamp,
+})
+const attempt = z.object({ eventId: z.string(), summary: z.string(), occurredAt: stamp, evidenceIds: z.array(z.string()) })
+export const transcriptSegment = z.object({
+	segmentId: z.string(), callId: z.string(), speaker: z.enum(['caller', 'staff', 'assistant']),
+	sequence: z.number().int(), occurredAt: stamp, text: z.string(), isFinal: z.boolean(),
+})
+export const suggestion = z.object({
+	suggestionId: z.string(), caseId: z.string(), callId: z.string(), basedOnSegmentId: z.string().nullable(),
+	summary: z.string(), suggestedReply: z.string(), nextAction: z.string(), evidenceIds: z.array(z.string()), createdAt: stamp,
+})
+export const caseSummary = guestCase.omit({ messages: true }).extend({ playbookId: z.string().optional() })
+export const opsCase = guestCase.extend({
+	version: z.number().int(), replyOwner: z.enum(['assistant', 'staff']).optional(),
+	attempts: z.array(attempt), evidence: z.array(evidence), workItems: z.array(work), communications: z.array(communication),
+	activeCall: callState.nullable(), latestSuggestion: suggestion.nullable(),
+})
+export const casePage = z.object({ items: z.array(caseSummary), nextCursor: z.string().nullable() })
+export const callPage = z.object({ items: z.array(callOffer), nextCursor: z.string().nullable() })
+export const actionReceipt = turnReceipt.extend({
+	version: z.number().int(), communicationId: z.string().nullish(), callId: z.string().nullish(),
+})
+
+const envelope = z.object({ eventId: z.string().nullish(), caseId: z.string(), occurredAt: stamp })
+export const staffEvent = z.discriminatedUnion('type', [
+	envelope.extend({ type: z.literal('case.updated'), data: z.unknown() }),
+	envelope.extend({ type: z.literal('handoff.requested'), data: callOffer }),
+	envelope.extend({ type: z.literal('call.state'), data: callState }),
+	envelope.extend({ type: z.literal('transcript.segment'), data: transcriptSegment }),
+	envelope.extend({ type: z.literal('suggestion.updated'), data: suggestion }),
+])
+
+export type OpsCase = z.infer<typeof opsCase>
+export type CallOffer = z.infer<typeof callOffer>
+export type CallState = z.infer<typeof callState>
+export type TranscriptSegment = z.infer<typeof transcriptSegment>
+export type Suggestion = z.infer<typeof suggestion>
+export type StaffEvent = z.infer<typeof staffEvent>
+
+export type StaffAction =
+	| { type: 'take_over'; data: Record<string, never> }
+	| { type: 'send_update'; data: { channel: 'web' | 'email'; text: string } }
+	| { type: 'contact_party'; data: { contactId: string; channel: 'phone' | 'email'; purpose: string; message: string } }
+	| { type: 'record_observation'; data: { kind: string; sourceRef: string; summary: string } }
+	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[] } }
+	| { type: 'request_lookup'; data: { callId: string; question: string } }

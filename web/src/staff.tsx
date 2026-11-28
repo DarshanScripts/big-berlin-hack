@@ -1,0 +1,240 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { opsApi } from './api'
+import type { CallOffer, OpsCase, Suggestion, TranscriptSegment } from './contracts'
+import { CaseFacts, Conversation, PageTitle } from './shared'
+import { errorText, formatTime, usePoll } from './hooks'
+import { CallControls } from './staff-call'
+import { StaffActions } from './staff-actions'
+import { useStaffCase } from './staff-live'
+
+const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
+const allCalls = () => opsApi.calls()
+
+function OfferCard({ offer, update }: { offer: CallOffer; update: (offer: CallOffer) => void }) {
+	const [fresh, setFresh] = useState<CallOffer>()
+	const [unavailable, setUnavailable] = useState(false)
+	const refresh = useCallback(async () => {
+		const queue = await opsApi.calls()
+		const latest = queue.items.find(item => item.callId === offer.callId)
+		if (latest) setFresh(latest)
+		else setUnavailable(true)
+	}, [offer.callId])
+	const latest = fresh && fresh.version >= offer.version ? fresh : offer
+	return <article className="offer">
+		<h3>{offer.caseId ? 'Verified caller' : 'Unverified caller'}</h3>
+		<p>{offer.summary}</p>
+		{offer.evidenceIds.length > 0 && <p className="muted">Sources: {offer.evidenceIds.join(', ')}</p>}
+		{unavailable ? <p role="status">This offer is no longer available.</p>
+			: <CallControls call={latest} onResult={call => update({ ...latest, ...call, caseId: latest.caseId })} refresh={refresh} />}
+		{offer.caseId && <a className="back" href={caseHref(offer.caseId)}>Open case workspace</a>}
+	</article>
+}
+
+function StaffQueue() {
+	const [cursor, setCursor] = useState<string>()
+	const loadCases = useCallback(() => opsApi.cases(cursor), [cursor])
+	const cases = usePoll(loadCases, 5000)
+	const [callCursor, setCallCursor] = useState<string>()
+	const loadPending = useCallback(() => opsApi.calls('handoff_pending', callCursor), [callCursor])
+	const pending = usePoll(loadPending, 2000)
+	const calls = usePoll(allCalls, 2000)
+	const [accepted, setAccepted] = useState<CallOffer[]>([])
+	const tracked = new Map(accepted.map(offer => [offer.callId, offer]))
+	for (const pendingOffer of pending.data?.items ?? []) {
+		const existing = tracked.get(pendingOffer.callId)
+		if (!existing || pendingOffer.version > existing.version) tracked.set(pendingOffer.callId, pendingOffer)
+	}
+	for (const current of calls.data?.items ?? []) {
+		const existing = tracked.get(current.callId)
+		if (existing && (current.version > existing.version || (current.version === existing.version && current.state))) {
+			tracked.set(current.callId, current)
+		}
+	}
+	const offers = [...tracked.values()]
+	const [now, setNow] = useState(Date.now)
+	useEffect(() => {
+		const timer = setInterval(() => setNow(Date.now()), 5000)
+		return () => clearInterval(timer)
+	}, [])
+	const sorted = useMemo(() => [...cases.data?.items ?? []].sort((a, b) => {
+		const date = (item: typeof a) => item.status === 'closed' || !item.nextUpdateAt ? Infinity : Date.parse(item.nextUpdateAt)
+		return date(a) - date(b)
+	}), [cases.data])
+
+	return <>
+		<PageTitle focus={false}>Support desk</PageTitle>
+		<div className="desk-grid">
+			<section className="card">
+				<h2>Case queue</h2>
+				{cases.error && <p role="alert">{cases.error}</p>}
+				{cases.data ? sorted.length ? <ul className="records">
+					{sorted.map(item => <li key={item.caseId}>
+						<a className="case-link" href={caseHref(item.caseId)}><strong>{item.playbookId === 'S09' ? 'Internet connectivity' : item.playbookId === 'S01' ? 'Heating repair' : item.caseId}</strong>
+							<span className={'badge ' + item.status}>{item.status}</span></a>
+						<p>{item.ownerTeam}</p>
+						{item.nextUpdateAt && <p className="muted">{item.status !== 'closed' && Date.parse(item.nextUpdateAt) < now ? 'Overdue' : 'Next update'} · {formatTime(item.nextUpdateAt)}</p>}
+					</li>)}
+				</ul> : <p>No cases found.</p> : !cases.error && <p role="status">Loading cases…</p>}
+				<div className="inline">
+					{cursor && <button className="secondary" onClick={() => setCursor(undefined)}>First page</button>}
+					{cases.data?.nextCursor && <button className="secondary" onClick={() => setCursor(cases.data?.nextCursor ?? undefined)}>Next page</button>}
+				</div>
+			</section>
+			<section className="card">
+				<h2>Pending handoffs</h2>
+				{(pending.error || calls.error) && <p role="alert">{pending.error || calls.error}</p>}
+				{offers.map(offer => <OfferCard key={offer.callId} offer={offer} update={value => setAccepted(items => [...items.filter(item => item.callId !== value.callId), value])} />)}
+				{offers.length === 0 && !pending.error && <p role="status">{pending.data ? 'No pending handoffs.' : 'Loading handoffs…'}</p>}
+				<div className="inline">
+					{callCursor && <button className="secondary" onClick={() => setCallCursor(undefined)}>First handoff page</button>}
+					{pending.data?.nextCursor && <button className="secondary" onClick={() => setCallCursor(pending.data?.nextCursor ?? undefined)}>Next handoff page</button>}
+				</div>
+			</section>
+		</div>
+	</>
+}
+
+function Sources({ ids, evidence }: { ids: string[]; evidence: OpsCase['evidence'] }) {
+	return <ul className="sources">{ids.map(id => {
+		const source = evidence.find(item => item.evidenceId === id)
+		return <li key={id}>{source ? <a href={'#source-' + encodeURIComponent(id)}>{source.sourceRecordId}</a> : id}</li>
+	})}</ul>
+}
+
+function CaseRecords({ item }: { item: OpsCase }) {
+	return <>
+		<section className="card">
+			<h2>Attempted fixes</h2>
+			{item.attempts.length === 0 && <p>No fixes recorded.</p>}
+			<ul className="records">{item.attempts.map(attempt => <li key={attempt.eventId}>
+				<p>{attempt.summary}</p><time className="muted" dateTime={attempt.occurredAt}>{formatTime(attempt.occurredAt)}</time>
+				<Sources ids={attempt.evidenceIds} evidence={item.evidence} />
+			</li>)}</ul>
+		</section>
+		<section className="card">
+			<h2>Evidence</h2>
+			{item.evidence.length === 0 && <p>No evidence recorded.</p>}
+			<ul className="records">{item.evidence.map(source => <li key={source.evidenceId} id={'source-' + encodeURIComponent(source.evidenceId)} tabIndex={-1}>
+				<strong>{source.sourceRecordId}</strong><p>{source.excerpt}</p><p className="muted">{source.sourceType} · {formatTime(source.effectiveAt)}</p>
+			</li>)}</ul>
+		</section>
+		<section className="card">
+			<h2>Work items</h2>
+			{item.workItems.length === 0 && <p>No work assigned.</p>}
+			<ul className="records">{item.workItems.map(work => <li key={work.workId}>
+				<div className="case-link"><strong>{work.kind}</strong><span className={'badge ' + work.status}>{work.status}</span></div>
+				<p>{work.ownerTeam} · {work.blocking ? 'Blocks closure' : 'Follow-up work'}</p><p className="muted">Due {formatTime(work.dueAt)}</p>
+			</li>)}</ul>
+		</section>
+		<section className="card">
+			<h2>Communications</h2>
+			{item.communications.length === 0 && <p>No communications recorded.</p>}
+			<ul className="records">{item.communications.map(comms => <li key={comms.communicationId}>
+				<div className="case-link"><strong>{comms.purpose}</strong><span className="badge">{comms.status}</span></div>
+				<p className="muted">{comms.channel} · {formatTime(comms.updatedAt)}</p>
+			</li>)}</ul>
+		</section>
+	</>
+}
+
+function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSegment[]; suggestion?: Suggestion; evidence: OpsCase['evidence'] }) {
+	return <>
+		<section className="card">
+			<h2>Call transcript</h2>
+			{segments.length === 0 && <p>No captions yet.</p>}
+			<ol aria-label="Call transcript" className="records">
+				{segments.map(segment => <li key={segment.sequence} className={segment.isFinal ? '' : 'muted'}>
+					<strong className="speaker">{segment.speaker}</strong>{!segment.isFinal && <span> · Interim</span>}
+					<p>{segment.text}</p>
+				</li>)}
+			</ol>
+		</section>
+		<section className="card">
+			<h2>Private suggestion</h2>
+			{suggestion ? <div className="stack" aria-live="polite">
+				<p>{suggestion.summary}</p>
+				<p><strong>Suggested reply</strong><br />{suggestion.suggestedReply}</p>
+				<p><strong>Next action</strong><br />{suggestion.nextAction}</p>
+				<Sources ids={suggestion.evidenceIds} evidence={evidence} />
+			</div> : <p>No suggestions yet.</p>}
+		</section>
+	</>
+}
+
+function StaffWorkspace({ caseId }: { caseId: string }) {
+	const live = useStaffCase(caseId)
+	const item = live.snapshot
+	const call = live.call
+	const waiting = call?.mode === 'handoff_pending'
+	const connected = call?.mode === 'staff_assist' || call?.mode === 'staff_only'
+	const lookup = connected && (!call.state || call.state === 'connected') ? call.callId : undefined
+	const brief = call?.summary
+	return <>
+		<a className="back" href="/ops">Back to queues</a>
+		<div className="workspace-title">
+			<PageTitle>Case workspace</PageTitle>
+			<span role="status" className="badge">{live.connection === 'live' ? 'Live updates' : live.connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
+		</div>
+		{live.error && <p role="alert">{live.error}</p>}
+		{item ? <>
+			<CaseFacts item={item} />
+			<div className="desk-grid">
+				<div>
+					<section className="card"><h2>Guest conversation</h2>
+						{item.messages.length ? <Conversation messages={item.messages} /> : <p>No messages yet.</p>}
+					</section>
+					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
+					<CaseRecords item={item} />
+				</div>
+				<div>
+					<section className="card call-card">
+						<h2>{waiting ? 'Pending call offer' : 'Call'}</h2>
+						{brief && <p>{brief}</p>}
+						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
+						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p>No active call.</p>}
+					</section>
+					<LiveNotes segments={live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))}
+						suggestion={live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined} evidence={item.evidence} />
+				</div>
+			</div>
+		</> : !live.error && <p role="status">Loading case workspace…</p>}
+	</>
+}
+
+export function StaffPage({ path }: { path: string }) {
+	const id = path.match(/^\/ops\/cases\/([^/]+)$/)?.[1]
+	return id ? <StaffWorkspace caseId={decodeURIComponent(id)} /> : <StaffQueue />
+}
+
+export function Enrollment() {
+	const [token, setToken] = useState(() => new URLSearchParams(location.search).get('token') ?? '')
+	const [destination, setDestination] = useState<'guest' | 'staff'>('guest')
+	const [error, setError] = useState('')
+	const [busy, setBusy] = useState(false)
+	useEffect(() => { if (location.search) history.replaceState(null, '', location.pathname) }, [])
+	return <>
+		<PageTitle>Sign in to Arbio Support</PageTitle>
+		<form className="card form" onSubmit={async event => {
+			event.preventDefault()
+			if (busy) return
+			setBusy(true)
+			setError('')
+			try {
+				const response = await fetch('/api/session/enroll', {
+					method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ token: token.trim() }),
+				})
+				if (response.status !== 204) throw new Error('This enrollment link could not be used.')
+				sessionStorage.removeItem('arbioRecentCase')
+				location.replace(destination === 'staff' ? '/ops' : '/')
+			} catch (cause) { setError(errorText(cause)); setBusy(false) }
+		}}>
+			<label>Enrollment token<input type="password" value={token} onChange={event => setToken(event.target.value)} required /></label>
+			<label>Continue to<select value={destination} onChange={event => setDestination(event.target.value === 'staff' ? 'staff' : 'guest')}>
+				<option value="guest">Guest portal</option><option value="staff">Support desk</option>
+			</select></label>
+			<button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+			{error && <p role="alert">{error}</p>}
+		</form>
+	</>
+}
