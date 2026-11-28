@@ -32,10 +32,12 @@ exec 9>"$runtime/lifecycle.lock"
 flock 9
 
 process_identity() {
-	local pid="$1" pgid sid state started
-	read -r pgid sid state started < <(ps -p "$pid" -o pgid=,sid=,stat=,lstart=) || return 1
-	[[ "$pgid" == "$pid" && "$sid" == "$pid" && "$state" != Z* ]] || return 1
-	printf '%s\n' "$started"
+	local pid="$1" stat
+	local -a fields
+	IFS= read -r stat 2>/dev/null <"/proc/$pid/stat" || return 1
+	read -r -a fields <<< "${stat##*) }"
+	[[ "${fields[2]:-}" == "$pid" && "${fields[3]:-}" == "$pid" && "${fields[0]}" != Z ]] || return 1
+	printf '%s\n' "${fields[19]}"
 }
 
 running() {
@@ -143,7 +145,8 @@ trap cleanup_start EXIT
 
 vite_args=(--host 127.0.0.1 --port 5173 --strictPort)
 if [[ "$mode" == live ]]; then
-	start_service api "$root/server" "$api_url/openapi.json" .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+	start_service api "$root/server" "$api_url/openapi.json" env APP_ORIGIN="${APP_ORIGIN:-$web_url}" \
+		.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 else
 	vite_args+=(--mode fixtures)
 fi
