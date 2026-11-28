@@ -17,14 +17,24 @@ class Settings(BaseSettings):
     database_path: Path = ROOT / "var/cases.sqlite3"
     arbio_pack_path: Path = ROOT / "var/arbio-pack"
     app_origin: str = "http://127.0.0.1:5173"
+    public_webhook_base_url: str = "https://localhost:8000"
     voice_service_token: str = ""
+    voice_case_api_url: str = ""
+    enable_voice_worker: bool = False
+    vonage_application_id: str = ""
+    vonage_private_key_path: str = ""
     vonage_voice_number: str = ""
+    vonage_webhook_signature_secret: str = ""
+    gradium_api_key: str = ""
+    gradium_language: str = "en"
+    gradium_voice_id: str = ""
     clickhouse_host: str = ""
     clickhouse_port: int = 8443
     clickhouse_database: str = "default"
     clickhouse_user: str = "default"
     clickhouse_password: str = ""
     google_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
     gemini_embedding_model: str = ""
     resend_api_key: str = ""
     resend_webhook_secret: str = ""
@@ -122,6 +132,13 @@ CREATE TABLE IF NOT EXISTS cases_contacts (
 CREATE TABLE IF NOT EXISTS codes (
     digest TEXT PRIMARY KEY, org TEXT NOT NULL, reservation TEXT NOT NULL,
     case_id TEXT, expires TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS media_tokens (
+    digest TEXT PRIMARY KEY, call_id TEXT NOT NULL, leg_role TEXT NOT NULL,
+    leg_uuid TEXT NOT NULL, expires TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS unlinked_calls (
+    call_id TEXT PRIMARY KEY, org TEXT NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL
 );
 """
 

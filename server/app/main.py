@@ -18,6 +18,7 @@ from .situations import situation_router
 from .store import (
     Problem, append_event, digest, encode, initialize, new_id, now, replay, settings, transaction,
 )
+from .voice.service import VoiceService
 
 def phone_digest(code):
     return hmac.new(settings.voice_service_token.encode(), code.encode(), "sha256").hexdigest()
@@ -34,15 +35,27 @@ interim_lock = Lock()
 async def lifespan(_app):
     initialize()
     worker = asyncio.create_task(outreach.worker())
+    voice_worker = (
+        asyncio.create_task(voice_service.poll_loop())
+        if settings.enable_voice_worker and settings.voice_service_token
+        else None
+    )
     try:
         yield
     finally:
+        if voice_worker is not None:
+            voice_worker.cancel()
+            with suppress(asyncio.CancelledError):
+                await voice_worker
         worker.cancel()
         with suppress(asyncio.CancelledError):
             await worker
 
 
 app = FastAPI(title="Arbio Case API", lifespan=lifespan)
+voice_service = VoiceService(app)
+app.state.voice_service = voice_service
+app.include_router(voice_service.build_router())
 
 
 @app.exception_handler(Problem)
@@ -437,7 +450,11 @@ def list_calls(mode: c.CallMode | None = None, user=Depends(staff)):
             """SELECT snapshot FROM cases WHERE org=? AND json_extract(snapshot,'$.ownerTeam')=?
                AND json_type(snapshot,'$.activeCall')='object'""", (user["org"], user["team"]),
         ).fetchall()
+        unlinked = db.execute(
+            "SELECT payload FROM unlinked_calls WHERE org=?", (user["org"],)
+        ).fetchall()
     items = [c.CallState.model_validate(json.loads(row["snapshot"])["activeCall"]) for row in rows]
+    items.extend(c.CallState.model_validate(json.loads(row["payload"])) for row in unlinked)
     return c.CallPage(items=[item for item in items if not mode or item.mode == mode], nextCursor=None)
 
 

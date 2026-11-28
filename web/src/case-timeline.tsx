@@ -74,14 +74,22 @@ function TimelineLines({ points }: { points: Point[] }) {
 			const context = element.getContext('2d')
 			if (!context || points.length < 2) return
 			context.scale(scale, scale)
-			context.lineWidth = 1.5
-			context.strokeStyle = '#aeb9af'
+			context.lineWidth = 2
+			context.strokeStyle = '#cbd2df'
+			context.lineCap = 'round'
 			context.beginPath()
 			points.forEach((point, index) => {
 				const x = bounds.width * point.x / 100
 				const y = bounds.height * point.y / 100
-				if (index === 0) context.moveTo(x, y)
-				else context.lineTo(x, y)
+				if (index === 0) {
+					context.moveTo(x, y)
+				} else {
+					const prev = points[index - 1]
+					const px = bounds.width * prev.x / 100
+					const py = bounds.height * prev.y / 100
+					const cx = px + (x - px) * 0.5
+					context.bezierCurveTo(cx, py, cx, y, x, y)
+				}
 			})
 			context.stroke()
 		}

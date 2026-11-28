@@ -2,7 +2,17 @@
 name = "arbio-case-api"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "uvicorn[standard]", "pydantic-settings", "httpx", "clickhouse-connect", "svix"]
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic-settings",
+    "httpx",
+    "clickhouse-connect",
+    "svix",
+    "google-genai>=3.6.1",
+    "gradium>=0.6.5",
+    "pyjwt[crypto]>=2.15.1",
+]
 
 [dependency-groups]
 dev = [

@@ -1,0 +1,935 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import secrets
+from contextlib import suppress
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from fastapi import APIRouter, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+
+from app.store import Problem, new_id, now, settings, transaction
+from app.voice.gradium_adapter import GradiumSpeechAdapter
+from app.voice.playbooks import (
+    build_call_suggestion,
+    classify_issue,
+    draft_autonomous_reply,
+    redact_text,
+)
+from app.voice.vonage import (
+    VonageVoiceClient,
+    consume_media_token,
+    issue_media_token,
+    ncco_collect_consent,
+    ncco_connect_websocket,
+    ncco_inbound_disclosure,
+    ncco_outbound_disclosure,
+    ncco_staff_accept_prompt,
+    verify_vonage_signature,
+)
+
+MAX_AUDIO_FRAME_BYTES = 32768
+
+
+@dataclass
+class VoiceCallSession:
+    call_id: str
+    org_id: str
+    case_id: str | None = None
+    reservation_id: str | None = None
+    mode: str = "intake"
+    version: int = 1
+    summary: str = "Inbound caller."
+    evidence_ids: list[str] = field(default_factory=list)
+    caller_consented: bool = False
+    staff_allow_live_assist: bool = False
+    external_leg_uuid: str | None = None
+    staff_leg_uuid: str | None = None
+    external_leg_token: str | None = None
+    staff_leg_token: str | None = None
+    outbound_job_id: str | None = None
+    outbound_purpose: str | None = None
+    outbound_message: str | None = None
+    external_ws: WebSocket | None = None
+    staff_ws: WebSocket | None = None
+    tts_task: asyncio.Task[None] | None = None
+    suggestion_task: asyncio.Task[None] | None = None
+    stt_queues: dict[str, asyncio.Queue[bytes | None]] = field(default_factory=dict)
+    stt_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    sequence: int = 0
+    buffer_cleared_count: int = 0
+
+
+class VoiceService:
+    def __init__(
+        self,
+        app: FastAPI,
+        *,
+        vonage_client: VonageVoiceClient | None = None,
+        speech: GradiumSpeechAdapter | None = None,
+        enable_llm: bool = True,
+    ) -> None:
+        self.app = app
+        self.vonage = vonage_client or VonageVoiceClient()
+        self.speech = speech or GradiumSpeechAdapter()
+        self.enable_llm = enable_llm
+        self.sessions: dict[str, VoiceCallSession] = {}
+        self.by_leg_token: dict[str, str] = {}
+        self.by_leg_uuid: dict[str, str] = {}
+        self._seen_events: set[str] = set()
+
+    def _wss_base(self) -> str:
+        parsed = urlparse(settings.public_webhook_base_url)
+        scheme = "wss" if parsed.scheme in ("https", "wss") else "ws"
+        return f"{scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
+
+    def _client(self) -> httpx.AsyncClient:
+        headers = {"Authorization": f"Bearer {settings.voice_service_token}"}
+        if settings.voice_case_api_url:
+            return httpx.AsyncClient(
+                base_url=settings.voice_case_api_url.rstrip("/"),
+                headers=headers,
+                timeout=15.0,
+            )
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app),
+            base_url="http://voice.internal",
+            headers=headers,
+            timeout=15.0,
+        )
+
+    async def poll_loop(self) -> None:
+        while True:
+            if not settings.enable_voice_worker or not settings.voice_service_token:
+                await asyncio.sleep(0.5)
+                continue
+            try:
+                claimed = await self.process_next_job()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                claimed = False
+            if not claimed:
+                await asyncio.sleep(0.35)
+
+    async def process_next_job(self) -> bool:
+        if not settings.voice_service_token:
+            return False
+        async with self._client() as client:
+            resp = await client.post("/api/internal/voice/jobs/claim")
+            if resp.status_code != 200:
+                return False
+            job = resp.json()
+            if not job:
+                return False
+            job_id = job["jobId"]
+            kind = job["kind"]
+            case_id = job["caseId"]
+            org_id = job["orgId"]
+            payload = job["payload"]
+            status = "done"
+            try:
+                if kind == "assistant_turn":
+                    await self._handle_assistant_turn(client, org_id, case_id, payload)
+                elif kind == "accept_call":
+                    await self._handle_accept_call_job(client, org_id, case_id, payload)
+                elif kind == "pause_assist":
+                    self._pause_session_assist(payload["callId"])
+                elif kind == "request_lookup":
+                    await self._handle_request_lookup_job(client, org_id, case_id, payload)
+                elif kind == "outbound_phone":
+                    status = await self._handle_outbound_phone_job(client, job_id, org_id, case_id, payload)
+            except Exception:
+                status = "failed"
+            await client.post(
+                f"/api/internal/voice/jobs/{job_id}/finish",
+                json={"status": status},
+            )
+            return True
+
+    async def _handle_assistant_turn(
+        self,
+        client: httpx.AsyncClient,
+        org_id: str,
+        case_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        case_resp = await client.get(f"/api/internal/voice/cases/{case_id}", params={"orgId": org_id})
+        if case_resp.status_code != 200:
+            return
+        snapshot = case_resp.json()
+        if snapshot.get("replyOwner") != "assistant" or snapshot.get("status") == "closed":
+            return
+        inbound_msgs = [m for m in snapshot.get("messages", []) if m.get("direction") == "inbound"]
+        latest_text = inbound_msgs[-1]["text"] if inbound_msgs else ""
+
+        ev_resp = await client.post(
+            f"/api/internal/voice/cases/{case_id}/evidence",
+            json={"orgId": org_id, "query": latest_text or "support"},
+        )
+        version = snapshot["version"]
+        combined_evidence = list(snapshot.get("evidence", []))
+        if ev_resp.status_code == 200:
+            ev_data = ev_resp.json()
+            version = ev_data["version"]
+            known = {e["evidenceId"] for e in combined_evidence}
+            for e in ev_data.get("evidence", []):
+                if e["evidenceId"] not in known:
+                    combined_evidence.append(e)
+
+        reply_text, handoff_reason, cited = draft_autonomous_reply(
+            case_snapshot=snapshot,
+            evidence=combined_evidence,
+            latest_guest_text=latest_text,
+            enable_llm=self.enable_llm,
+        )
+        await client.post(
+            f"/api/internal/voice/cases/{case_id}/reply",
+            json={
+                "orgId": org_id,
+                "requestId": f"reply:{payload.get('eventId', new_id())}",
+                "expectedVersion": version,
+                "text": reply_text,
+            },
+        )
+        if handoff_reason:
+            call_id = (snapshot.get("activeCall") or {}).get("callId")
+            if call_id and call_id in self.sessions:
+                await self._request_handoff(client, self.sessions[call_id], handoff_reason, cited)
+
+    async def _handle_accept_call_job(
+        self,
+        client: httpx.AsyncClient,
+        org_id: str,
+        case_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        call_id = payload["callId"]
+        staff_id = payload["staffId"]
+        allow_live = bool(payload.get("allowLiveAssist", False))
+        version = int(payload["version"])
+
+        session = self.sessions.get(call_id)
+        if session is None:
+            session = VoiceCallSession(
+                call_id=call_id,
+                org_id=org_id,
+                case_id=case_id,
+                mode="handoff_pending",
+                version=version,
+                caller_consented=True,
+            )
+            self.sessions[call_id] = session
+        session.version = max(session.version, version)
+        session.staff_allow_live_assist = allow_live
+
+        phone_resp = await client.get(
+            f"/api/internal/voice/staff/{staff_id}/phone",
+            params={"orgId": org_id},
+        )
+        if phone_resp.status_code != 200:
+            await self._publish_staff_callback(client, session, "staff_phone_missing")
+            return
+
+        staff_phone = phone_resp.json()["phone"]
+        staff_token = secrets.token_urlsafe(18)
+        session.staff_leg_token = staff_token
+        self.by_leg_token[staff_token] = call_id
+        ncco = ncco_staff_accept_prompt(settings.public_webhook_base_url, staff_token, session.summary)
+        result = await self.vonage.create_outbound_call(
+            to_number=staff_phone,
+            leg_token=staff_token,
+            ncco=ncco,
+        )
+        if result.get("providerId"):
+            session.staff_leg_uuid = str(result["providerId"])
+            self.by_leg_uuid[session.staff_leg_uuid] = call_id
+
+    async def _handle_request_lookup_job(
+        self,
+        client: httpx.AsyncClient,
+        org_id: str,
+        case_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        call_id = payload["callId"]
+        question = payload["question"]
+        await self._publish_suggestion(client, org_id, case_id, call_id, question, None)
+
+    async def _handle_outbound_phone_job(
+        self,
+        client: httpx.AsyncClient,
+        job_id: str,
+        org_id: str,
+        case_id: str,
+        payload: dict[str, Any],
+    ) -> str:
+        contact_id = payload["contactId"]
+        purpose = payload.get("purpose", "support follow-up")
+        message = payload.get("message", "")
+
+        c_resp = await client.get(
+            f"/api/internal/voice/cases/{case_id}/contacts/{contact_id}",
+            params={"orgId": org_id},
+        )
+        if c_resp.status_code != 200:
+            await client.post(
+                f"/api/internal/voice/jobs/{job_id}/progress",
+                json={"orgId": org_id, "requestId": f"prog:{job_id}:fail", "status": "failed"},
+            )
+            return "failed"
+
+        to_number = c_resp.json()["phone"]
+        leg_token = secrets.token_urlsafe(18)
+        call_id = f"call-out-{new_id()[:10]}"
+        session = VoiceCallSession(
+            call_id=call_id,
+            org_id=org_id,
+            case_id=case_id,
+            mode="intake",
+            external_leg_token=leg_token,
+            outbound_job_id=job_id,
+            outbound_purpose=purpose,
+            outbound_message=message,
+        )
+        self.sessions[call_id] = session
+        self.by_leg_token[leg_token] = call_id
+        ncco = ncco_outbound_disclosure(settings.public_webhook_base_url, leg_token, purpose)
+        result = await self.vonage.create_outbound_call(
+            to_number=to_number,
+            leg_token=leg_token,
+            ncco=ncco,
+        )
+        provider_id = result.get("providerId")
+        if provider_id:
+            session.external_leg_uuid = str(provider_id)
+            self.by_leg_uuid[session.external_leg_uuid] = call_id
+        status = result.get("status", "ringing")
+        await client.post(
+            f"/api/internal/voice/jobs/{job_id}/progress",
+            json={
+                "orgId": org_id,
+                "requestId": f"prog:{job_id}:{status}",
+                "status": status,
+                "providerId": provider_id,
+            },
+        )
+        return "needs_review" if status == "needs_review" else "done"
+
+    async def _publish_event(
+        self,
+        client: httpx.AsyncClient,
+        org_id: str,
+        case_id: str,
+        event_type: str,
+        data: dict[str, Any],
+        *,
+        event_id: str | None = None,
+    ) -> None:
+        await client.post(
+            "/api/internal/voice/events",
+            json={
+                "orgId": org_id,
+                "event": {
+                    "eventId": event_id,
+                    "type": event_type,
+                    "caseId": case_id,
+                    "occurredAt": now().isoformat(),
+                    "data": data,
+                },
+            },
+        )
+
+    async def _request_handoff(
+        self,
+        client: httpx.AsyncClient,
+        session: VoiceCallSession,
+        reason: str,
+        evidence_ids: list[str],
+    ) -> None:
+        session.mode = "handoff_pending"
+        session.version += 1
+        session.summary = f"Caller requested assistance ({reason})."
+        session.evidence_ids = evidence_ids
+        call_data = {
+            "callId": session.call_id,
+            "caseId": session.case_id,
+            "mode": "handoff_pending",
+            "version": session.version,
+            "state": None,
+            "terminalReason": None,
+            "summary": session.summary,
+            "evidenceIds": session.evidence_ids,
+        }
+        if session.case_id:
+            await self._publish_event(
+                client,
+                session.org_id,
+                session.case_id,
+                "handoff.requested",
+                call_data,
+                event_id=f"handoff-{session.call_id}-{session.version}",
+            )
+        else:
+            self._save_unlinked_call(session, call_data)
+
+    async def _publish_staff_callback(
+        self, client: httpx.AsyncClient, session: VoiceCallSession, reason: str
+    ) -> None:
+        session.mode = "handoff_pending"
+        session.version += 1
+        call_data = {
+            "callId": session.call_id,
+            "caseId": session.case_id,
+            "mode": "handoff_pending",
+            "version": session.version,
+            "state": "callback",
+            "terminalReason": reason,
+            "summary": session.summary,
+            "evidenceIds": session.evidence_ids,
+        }
+        if session.case_id:
+            await self._publish_event(
+                client,
+                session.org_id,
+                session.case_id,
+                "call.state",
+                call_data,
+                event_id=f"call-cb-{session.call_id}-{session.version}",
+            )
+        else:
+            self._save_unlinked_call(session, call_data)
+
+    async def _publish_suggestion(
+        self,
+        client: httpx.AsyncClient,
+        org_id: str,
+        case_id: str,
+        call_id: str,
+        question: str,
+        segment_id: str | None,
+    ) -> None:
+        ev_resp = await client.post(
+            f"/api/internal/voice/cases/{case_id}/evidence",
+            json={"orgId": org_id, "query": question},
+        )
+        case_resp = await client.get(f"/api/internal/voice/cases/{case_id}", params={"orgId": org_id})
+        if case_resp.status_code != 200:
+            return
+        snapshot = case_resp.json()
+        evidence = list(snapshot.get("evidence", []))
+        if ev_resp.status_code == 200:
+            known = {e["evidenceId"] for e in evidence}
+            for item in ev_resp.json().get("evidence", []):
+                if item["evidenceId"] not in known:
+                    evidence.append(item)
+
+        suggestion = build_call_suggestion(
+            case_id=case_id,
+            call_id=call_id,
+            question=question,
+            evidence=evidence,
+            based_on_segment_id=segment_id,
+            enable_llm=self.enable_llm,
+        )
+        valid_case_ids = {e["evidenceId"] for e in snapshot.get("evidence", [])}
+        suggestion["evidenceIds"] = [eid for eid in suggestion["evidenceIds"] if eid in valid_case_ids]
+        await self._publish_event(
+            client,
+            org_id,
+            case_id,
+            "suggestion.updated",
+            suggestion,
+            event_id=suggestion["suggestionId"],
+        )
+
+    def _pause_session_assist(self, call_id: str) -> None:
+        session = self.sessions.get(call_id)
+        if session is None:
+            return
+        session.mode = "staff_only"
+        if session.suggestion_task and not session.suggestion_task.done():
+            session.suggestion_task.cancel()
+            session.suggestion_task = None
+        for speaker, q in list(session.stt_queues.items()):
+            with suppress(asyncio.QueueFull):
+                q.put_nowait(None)
+            session.stt_queues.pop(speaker, None)
+        for speaker, task in list(session.stt_tasks.items()):
+            if not task.done():
+                task.cancel()
+            session.stt_tasks.pop(speaker, None)
+
+    async def _cutover_to_staff(self, session: VoiceCallSession) -> None:
+        target_mode = (
+            "staff_assist"
+            if (session.caller_consented and session.staff_allow_live_assist)
+            else "staff_only"
+        )
+        session.mode = target_mode
+        session.version += 1
+
+        if session.tts_task and not session.tts_task.done():
+            session.tts_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await session.tts_task
+            session.tts_task = None
+
+        if session.external_ws is not None:
+            with suppress(Exception):
+                await session.external_ws.send_text(json.dumps({"action": "clear"}))
+                session.buffer_cleared_count += 1
+
+        call_data = {
+            "callId": session.call_id,
+            "caseId": session.case_id,
+            "mode": target_mode,
+            "version": session.version,
+            "state": "connected",
+            "terminalReason": None,
+            "summary": session.summary,
+            "evidenceIds": session.evidence_ids,
+        }
+        if session.case_id:
+            async with self._client() as client:
+                await self._publish_event(
+                    client,
+                    session.org_id,
+                    session.case_id,
+                    "call.state",
+                    call_data,
+                    event_id=f"call-conn-{session.call_id}-{session.version}",
+                )
+        else:
+            self._save_unlinked_call(session, call_data)
+
+        if target_mode == "staff_assist":
+            self._start_stt(session, "caller")
+            self._start_stt(session, "staff")
+        else:
+            self._pause_session_assist(session.call_id)
+
+    def _start_stt(self, session: VoiceCallSession, speaker: str) -> None:
+        if speaker in session.stt_tasks and not session.stt_tasks[speaker].done():
+            return
+        q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=128)
+        session.stt_queues[speaker] = q
+
+        async def _cb(text: str, is_final: bool) -> None:
+            await self.handle_transcript(session, speaker, text, is_final)
+
+        session.stt_tasks[speaker] = asyncio.create_task(self.speech.run_stt_stream(q, _cb))
+
+    async def handle_transcript(
+        self,
+        session: VoiceCallSession,
+        speaker: str,
+        text: str,
+        is_final: bool,
+    ) -> None:
+        if session.mode in ("staff_only", "ended") or not session.caller_consented:
+            return
+        session.sequence += 1
+        redacted = redact_text(text)
+        seg_id = f"seg-{new_id()[:12]}"
+        segment_data = {
+            "segmentId": seg_id,
+            "callId": session.call_id,
+            "speaker": speaker,
+            "sequence": session.sequence,
+            "occurredAt": now().isoformat(),
+            "text": redacted,
+            "isFinal": is_final,
+        }
+
+        async with self._client() as client:
+            if session.mode == "staff_assist" and session.case_id:
+                await self._publish_event(
+                    client,
+                    session.org_id,
+                    session.case_id,
+                    "transcript.segment",
+                    segment_data,
+                    event_id=seg_id if is_final else None,
+                )
+                if is_final:
+                    if session.suggestion_task and not session.suggestion_task.done():
+                        session.suggestion_task.cancel()
+
+                    async def _run_sug() -> None:
+                        async with self._client() as c2:
+                            await self._publish_suggestion(
+                                c2, session.org_id, session.case_id or "", session.call_id, redacted, seg_id
+                            )
+
+                    session.suggestion_task = asyncio.create_task(_run_sug())
+                    with suppress(asyncio.CancelledError, Exception):
+                        await session.suggestion_task
+                return
+
+            if session.mode == "autonomous" and is_final and speaker == "caller":
+                if session.case_id is None and session.reservation_id:
+                    created = await client.post(
+                        "/api/internal/voice/cases",
+                        json={
+                            "orgId": session.org_id,
+                            "reservationId": session.reservation_id,
+                            "requestId": f"voice-open-{session.call_id}",
+                            "issueType": classify_issue(redacted),
+                            "text": redacted,
+                        },
+                    )
+                    if created.status_code == 201:
+                        session.case_id = created.json()["caseId"]
+
+                if session.case_id:
+                    case_resp = await client.get(
+                        f"/api/internal/voice/cases/{session.case_id}",
+                        params={"orgId": session.org_id},
+                    )
+                    if case_resp.status_code != 200:
+                        return
+                    snapshot = case_resp.json()
+                    ev_resp = await client.post(
+                        f"/api/internal/voice/cases/{session.case_id}/evidence",
+                        json={"orgId": session.org_id, "query": redacted},
+                    )
+                    version = ev_resp.json()["version"] if ev_resp.status_code == 200 else snapshot["version"]
+                    evidence = list(snapshot.get("evidence", []))
+                    reply_text, handoff_reason, cited = draft_autonomous_reply(
+                        case_snapshot=snapshot,
+                        evidence=evidence,
+                        latest_guest_text=redacted,
+                        enable_llm=self.enable_llm,
+                    )
+                    if handoff_reason:
+                        await self._request_handoff(client, session, handoff_reason, cited)
+                    else:
+                        await client.post(
+                            f"/api/internal/voice/cases/{session.case_id}/reply",
+                            json={
+                                "orgId": session.org_id,
+                                "requestId": f"voice-reply-{seg_id}",
+                                "expectedVersion": version,
+                                "text": reply_text,
+                            },
+                        )
+                    if reply_text and session.external_ws is not None and session.mode == "autonomous":
+                        await self._speak_autonomous(session, reply_text)
+
+    async def _speak_autonomous(self, session: VoiceCallSession, text: str) -> None:
+        async def _stream() -> None:
+            assert session.external_ws is not None
+            async for chunk in self.speech.synthesize_pcm16k_chunks(text):
+                if session.mode != "autonomous":
+                    return
+                await session.external_ws.send_bytes(chunk)
+                await asyncio.sleep(0)
+
+        if session.tts_task and not session.tts_task.done():
+            session.tts_task.cancel()
+        session.tts_task = asyncio.create_task(_stream())
+        with suppress(asyncio.CancelledError, Exception):
+            await session.tts_task
+
+    @staticmethod
+    def _save_unlinked_call(session: VoiceCallSession, call_data: dict[str, Any]) -> None:
+        with transaction(write=True) as db:
+            db.execute(
+                """INSERT INTO unlinked_calls(call_id, org, payload, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(call_id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at""",
+                (session.call_id, session.org_id, json.dumps(call_data), now().isoformat()),
+            )
+
+    def build_router(self) -> APIRouter:
+        router = APIRouter(prefix="/webhooks/vonage", tags=["vonage"])
+
+        @router.post("/answer")
+        async def vonage_answer(request: Request) -> JSONResponse:
+            raw = await request.body()
+            verify_vonage_signature(
+                request.headers.get("authorization"), raw, settings.vonage_webhook_signature_secret
+            )
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            leg_uuid = str(payload.get("uuid") or f"leg-{new_id()[:10]}")
+            call_id = f"call-{new_id()[:10]}"
+            leg_token = secrets.token_urlsafe(18)
+
+            with transaction() as db:
+                row = db.execute("SELECT org FROM reservations LIMIT 1").fetchone()
+            org_id = row["org"] if row else "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
+
+            session = VoiceCallSession(
+                call_id=call_id,
+                org_id=org_id,
+                mode="intake",
+                external_leg_uuid=leg_uuid,
+                external_leg_token=leg_token,
+            )
+            self.sessions[call_id] = session
+            self.by_leg_token[leg_token] = call_id
+            self.by_leg_uuid[leg_uuid] = call_id
+            return JSONResponse(ncco_inbound_disclosure(settings.public_webhook_base_url, leg_token))
+
+        @router.post("/input/{leg_token}")
+        async def vonage_input(
+            leg_token: str,
+            request: Request,
+            step: str = Query(default="code"),
+        ) -> JSONResponse:
+            raw = await request.body()
+            verify_vonage_signature(
+                request.headers.get("authorization"), raw, settings.vonage_webhook_signature_secret
+            )
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            dtmf = payload.get("dtmf") or {}
+            digits = str(dtmf.get("digits") if isinstance(dtmf, dict) else dtmf or "").strip()
+            leg_uuid = str(payload.get("uuid") or "")
+
+            call_id = self.by_leg_token.get(leg_token)
+            if not call_id or call_id not in self.sessions:
+                raise Problem(404, "call_missing", "Call leg not found.")
+            session = self.sessions[call_id]
+            is_staff_leg = session.staff_leg_token == leg_token
+
+            if step == "staff_accept" or is_staff_leg:
+                if digits == "1":
+                    eff_uuid = leg_uuid or session.staff_leg_uuid or f"sleg-{new_id()[:8]}"
+                    session.staff_leg_uuid = eff_uuid
+                    self.by_leg_uuid[eff_uuid] = call_id
+                    media_tok = issue_media_token(call_id=call_id, leg_role="staff", leg_uuid=eff_uuid)
+                    return JSONResponse(
+                        ncco_connect_websocket(
+                            wss_base=self._wss_base(),
+                            media_token=media_tok,
+                            signature_secret=settings.vonage_webhook_signature_secret,
+                            call_id=call_id,
+                            leg_role="staff",
+                            leg_uuid=eff_uuid,
+                            announcement="Connecting you to the caller now.",
+                        )
+                    )
+                async with self._client() as client:
+                    await self._publish_staff_callback(client, session, "staff_declined")
+                return JSONResponse([{"action": "talk", "text": "Handoff declined."}])
+
+            if step == "outbound_confirm":
+                if session.outbound_job_id:
+                    async with self._client() as client:
+                        status = "update_conveyed" if digits == "1" else "no_answer"
+                        await client.post(
+                            f"/api/internal/voice/jobs/{session.outbound_job_id}/progress",
+                            json={
+                                "orgId": session.org_id,
+                                "requestId": f"out-confirm-{session.call_id}-{digits}",
+                                "status": status,
+                                "providerId": session.external_leg_uuid,
+                            },
+                        )
+                text = (
+                    session.outbound_message or "Thank you for confirming."
+                    if digits == "1"
+                    else "Understood. We have logged a follow-up."
+                )
+                return JSONResponse([{"action": "talk", "text": text}])
+
+            if step == "code":
+                eff_uuid = leg_uuid or session.external_leg_uuid or f"eleg-{new_id()[:8]}"
+                session.external_leg_uuid = eff_uuid
+                if digits and digits != "0":
+                    async with self._client() as client:
+                        res = await client.post(
+                            "/api/internal/voice/phone-code/consume",
+                            json={"code": digits},
+                        )
+                    if res.status_code == 200:
+                        ctx = res.json()
+                        session.org_id = ctx["orgId"]
+                        session.reservation_id = ctx["reservationId"]
+                        session.case_id = ctx.get("caseId")
+                        return JSONResponse(
+                            ncco_collect_consent(settings.public_webhook_base_url, leg_token)
+                        )
+
+                async with self._client() as client:
+                    await self._request_handoff(client, session, "unverified_caller", [])
+                media_tok = issue_media_token(call_id=call_id, leg_role="external", leg_uuid=eff_uuid)
+                return JSONResponse(
+                    ncco_connect_websocket(
+                        wss_base=self._wss_base(),
+                        media_token=media_tok,
+                        signature_secret=settings.vonage_webhook_signature_secret,
+                        call_id=call_id,
+                        leg_role="external",
+                        leg_uuid=eff_uuid,
+                        announcement="Connecting you to a team member. Please stay on the line.",
+                    )
+                )
+
+            eff_uuid = leg_uuid or session.external_leg_uuid or f"eleg-{new_id()[:8]}"
+            session.external_leg_uuid = eff_uuid
+            consented = digits == "1"
+            session.caller_consented = consented
+            if consented:
+                session.mode = "autonomous"
+                announcement = "Thank you. You are connected to Arbio support. How can we help?"
+            else:
+                async with self._client() as client:
+                    await self._request_handoff(client, session, "declined_transcription", [])
+                announcement = "Transcription is disabled. Connecting you directly to a team member."
+            media_tok = issue_media_token(call_id=call_id, leg_role="external", leg_uuid=eff_uuid)
+            return JSONResponse(
+                ncco_connect_websocket(
+                    wss_base=self._wss_base(),
+                    media_token=media_tok,
+                    signature_secret=settings.vonage_webhook_signature_secret,
+                    call_id=call_id,
+                    leg_role="external",
+                    leg_uuid=eff_uuid,
+                    announcement=announcement,
+                )
+            )
+
+        @router.websocket("/media/{media_token}")
+        async def vonage_media(websocket: WebSocket, media_token: str) -> None:
+            auth_header = websocket.headers.get("authorization")
+            expected_leg_uuid = websocket.headers.get("x-arbio-leg-uuid")
+            try:
+                if settings.vonage_webhook_signature_secret:
+                    verify_vonage_signature(auth_header, b"", settings.vonage_webhook_signature_secret)
+                call_id, leg_role, _ = consume_media_token(
+                    media_token, expected_leg_uuid=expected_leg_uuid
+                )
+            except Exception:
+                await websocket.close(code=4401)
+                return
+
+            session = self.sessions.get(call_id)
+            if session is None:
+                await websocket.close(code=4404)
+                return
+
+            await websocket.accept()
+            if leg_role == "external":
+                session.external_ws = websocket
+                if session.mode in ("autonomous", "staff_assist") and session.caller_consented:
+                    self._start_stt(session, "caller")
+            else:
+                session.staff_ws = websocket
+                await self._cutover_to_staff(session)
+
+            try:
+                while True:
+                    msg = await websocket.receive()
+                    if msg["type"] == "websocket.disconnect":
+                        break
+                    if "bytes" in msg and msg["bytes"]:
+                        frame = msg["bytes"]
+                        if len(frame) > MAX_AUDIO_FRAME_BYTES:
+                            continue
+                        if session.mode in ("staff_assist", "staff_only"):
+                            target = session.staff_ws if leg_role == "external" else session.external_ws
+                            if target is not None:
+                                with suppress(Exception):
+                                    await target.send_bytes(frame)
+                        if session.mode in ("autonomous", "staff_assist"):
+                            speaker = "caller" if leg_role == "external" else "staff"
+                            q = session.stt_queues.get(speaker)
+                            if q is not None:
+                                with suppress(asyncio.QueueFull):
+                                    q.put_nowait(frame)
+                    elif "text" in msg and msg["text"]:
+                        try:
+                            meta = json.loads(msg["text"])
+                        except json.JSONDecodeError:
+                            meta = {}
+                        if meta.get("event") == "transcript" and meta.get("text"):
+                            speaker = "caller" if leg_role == "external" else "staff"
+                            await self.handle_transcript(
+                                session, speaker, str(meta["text"]), bool(meta.get("isFinal", True))
+                            )
+            except WebSocketDisconnect:
+                pass
+            finally:
+                if leg_role == "external":
+                    session.external_ws = None
+                else:
+                    session.staff_ws = None
+                if session.external_ws is None and session.staff_ws is None:
+                    self._pause_session_assist(call_id)
+                    session.mode = "ended"
+                    if session.case_id:
+                        session.version += 1
+                        async with self._client() as client:
+                            await self._publish_event(
+                                client,
+                                session.org_id,
+                                session.case_id,
+                                "call.state",
+                                {
+                                    "callId": session.call_id,
+                                    "caseId": session.case_id,
+                                    "mode": "ended",
+                                    "version": session.version,
+                                    "state": "ended",
+                                    "terminalReason": "normal_hangup",
+                                    "summary": session.summary,
+                                    "evidenceIds": session.evidence_ids,
+                                },
+                                event_id=f"call-end-{session.call_id}-{session.version}",
+                            )
+
+        @router.post("/events")
+        @router.post("/events/{leg_token}")
+        async def vonage_events(request: Request, leg_token: str | None = None) -> JSONResponse:
+            raw = await request.body()
+            verify_vonage_signature(
+                request.headers.get("authorization"), raw, settings.vonage_webhook_signature_secret
+            )
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+            leg_uuid = str(payload.get("uuid") or "")
+            status = str(payload.get("status") or "").lower()
+            dedup = f"{leg_uuid}:{status}:{payload.get('timestamp', '')}"
+            if dedup in self._seen_events:
+                return JSONResponse({"ok": True, "duplicate": True})
+            self._seen_events.add(dedup)
+
+            call_id = (self.by_leg_token.get(leg_token) if leg_token else None) or self.by_leg_uuid.get(leg_uuid)
+            session = self.sessions.get(call_id) if call_id else None
+            if session is not None:
+                is_staff = (leg_token and session.staff_leg_token == leg_token) or (
+                    leg_uuid and session.staff_leg_uuid == leg_uuid
+                )
+                if status in ("timeout", "unanswered", "rejected", "failed", "busy"):
+                    async with self._client() as client:
+                        if is_staff:
+                            await self._publish_staff_callback(client, session, f"staff_{status}")
+                        elif session.outbound_job_id:
+                            await client.post(
+                                f"/api/internal/voice/jobs/{session.outbound_job_id}/progress",
+                                json={
+                                    "orgId": session.org_id,
+                                    "requestId": f"ev-{dedup}",
+                                    "status": "no_answer",
+                                    "providerId": leg_uuid or None,
+                                },
+                            )
+                elif status == "answered" and session.outbound_job_id:
+                    async with self._client() as client:
+                        await client.post(
+                            f"/api/internal/voice/jobs/{session.outbound_job_id}/progress",
+                            json={
+                                "orgId": session.org_id,
+                                "requestId": f"ev-{dedup}",
+                                "status": "connected",
+                                "providerId": leg_uuid or None,
+                            },
+                        )
+            return JSONResponse({"ok": True})
+
+        return router

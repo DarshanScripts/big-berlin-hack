@@ -50,6 +50,24 @@ export function OpsBoard() {
 		{error && <p className="card" role="alert">{error}</p>}
 		{!items.length && !error && (!cases.data || !situations.data) && <p role="status">Loading cases and scenarios…</p>}
 		{(items.length > 0 || Boolean(cases.data && situations.data)) && <>
+			<div className="kpi-strip" aria-label="Workspace summary">
+				<div className="kpi-card">
+					<span className="kpi-label">Active cases</span>
+					<strong className="kpi-value">{cases.data?.items.length ?? 0}</strong>
+				</div>
+				<div className="kpi-card">
+					<span className="kpi-label">Imported scenarios</span>
+					<strong className="kpi-value">{situations.data?.length ?? 0}</strong>
+				</div>
+				<div className="kpi-card">
+					<span className="kpi-label">Repairs & utilities</span>
+					<strong className="kpi-value">{items.filter(item => item.cluster === 'repairs').length}</strong>
+				</div>
+				<div className="kpi-card">
+					<span className="kpi-label">Visible rows</span>
+					<strong className="kpi-value">{visible.length}</strong>
+				</div>
+			</div>
 			<section className="card cluster-panel" aria-labelledby="cluster-title">
 				<div className="section-heading">
 					<h2 id="cluster-title">Issue clusters</h2>

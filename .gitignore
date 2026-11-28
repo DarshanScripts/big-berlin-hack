@@ -2,3 +2,7 @@
 /var/
 /server/.venv/
 __pycache__/
+
+.secrets/
+*.pem
+*.key
