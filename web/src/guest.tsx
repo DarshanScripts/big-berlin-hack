@@ -75,7 +75,7 @@ function ReportIssue() {
 	}
 
 	return <>
-		<a className="back" href="/help">Back to Get Help</a>
+		<a className="back" href="/">Back to Get Help</a>
 		<PageTitle>Report an issue</PageTitle>
 		<form className="card form" onSubmit={submit} aria-busy={busy}>
 			<label>Issue type<select required value={issueType} onChange={event => setIssueType(event.target.value)} disabled={busy}>
@@ -118,7 +118,7 @@ function GuestCasePage({ caseId }: { caseId: string }) {
 	}
 
 	return <>
-		<a className="back" href="/help">Back to Get Help</a>
+		<a className="back" href="/">Back to Get Help</a>
 		<PageTitle>Your support case</PageTitle>
 		{error && <p role="alert">{error}</p>}
 		{data ? <>
@@ -142,9 +142,8 @@ export function GuestPage({ path }: { path: string }) {
 	const caseId = path.match(/^\/guest\/cases\/([^/]+)$/)?.[1]
 	if (caseId) return <GuestCasePage caseId={decodeURIComponent(caseId)} />
 	if (path === '/help/report') return <ReportIssue />
-	if (path === '/help') return <>
-		<a className="back" href="/">Back to reservation</a>
-		<PageTitle>Get Help</PageTitle>
+	return <>
+		<PageTitle focus={false}>Get Help</PageTitle>
 		<section className="card entry">
 			<h2>Something wrong with your stay?</h2>
 			<p>Tell us what happened and follow the updates here.</p>
@@ -152,13 +151,5 @@ export function GuestPage({ path }: { path: string }) {
 		</section>
 		<RecentCaseLink />
 		<CallSupport />
-	</>
-	return <>
-		<PageTitle focus={false}>Your reservation</PageTitle>
-		<section className="card entry">
-			<h2>Support during your stay</h2>
-			<p>Report a problem, track your case, or call Arbio Support.</p>
-			<a className="button" href="/help">Get Help</a>
-		</section>
 	</>
 }
