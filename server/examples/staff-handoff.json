@@ -1,0 +1,17 @@
+{
+  "orgId": "example-organization",
+  "event": {
+    "eventId": "example-handoff-01",
+    "type": "handoff.requested",
+    "caseId": "example-case-01",
+    "occurredAt": "2026-11-28T10:00:00Z",
+    "data": {
+      "callId": "example-call-01",
+      "caseId": "example-case-01",
+      "mode": "handoff_pending",
+      "version": 1,
+      "summary": "Guest requests help with an ongoing heating issue.",
+      "evidenceIds": []
+    }
+  }
+}

@@ -86,3 +86,17 @@ fieldset { border: 1px solid var(--border); border-radius: .5rem; }
 @media (min-width: 860px) {
 	.desk-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
+
+.history-grid { margin-top: 1rem; }
+.history-card { min-width: 0; }
+.history-controls { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+.history-controls button[aria-pressed="true"], .history-plot button[aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
+.history-timeline { width: 100%; border-collapse: collapse; }
+.history-timeline caption, .history-timeline th { text-align: left; }
+.history-timeline th, .history-timeline td { padding: .5rem; }
+.history-count { display: flex; align-items: center; gap: .5rem; }
+.history-bar { flex: 1; height: .75rem; background: #e8eee9; border-radius: .25rem; }
+.history-bar span { display: block; height: 100%; background: #31724f; border-radius: inherit; }
+.history-plot { height: 15rem; position: relative; margin: 1rem .75rem; border: solid #adbbb1; border-width: 0 0 1px 1px; background: #f3f8f4; }
+.history-plot button { position: absolute; transform: translate(-50%, 50%); width: 2rem; height: 2rem; min-height: 2rem; padding: 0; border-radius: 50%; }
+.history-axis { font-size: .875rem; }

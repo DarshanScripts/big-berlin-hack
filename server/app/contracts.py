@@ -1,0 +1,267 @@
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8000)]
+Key = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=180)]
+Status = Literal["open", "waiting", "closed"]
+CallMode = Literal["intake", "autonomous", "handoff_pending", "staff_assist", "staff_only", "ended"]
+
+
+class Payload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Enroll(Payload):
+    token: Key
+
+
+class GuestTurn(Payload):
+    requestId: Key
+    text: Text
+
+
+class GuestReport(GuestTurn):
+    issueType: Literal["internet", "heating", "other"]
+
+
+class Message(Payload):
+    messageId: str
+    direction: Literal["inbound", "outbound"]
+    text: str
+    occurredAt: AwareDatetime
+
+
+class CaseSummary(Payload):
+    caseId: str
+    status: Status
+    ownerTeam: str
+    nextUpdateAt: AwareDatetime | None
+
+
+class GuestCase(CaseSummary):
+    messages: list[Message]
+
+
+class Evidence(Payload):
+    evidenceId: str
+    sourceType: str
+    sourceRecordId: str
+    scope: str
+    scopeId: str
+    effectiveAt: AwareDatetime
+    excerpt: str
+    visibility: Literal["guest", "staff"]
+
+
+class Attempt(Payload):
+    eventId: str
+    summary: str
+    occurredAt: AwareDatetime
+    evidenceIds: list[str]
+
+
+class WorkItem(Payload):
+    workId: str
+    incidentId: str
+    scope: Literal["reservation", "unit", "building"]
+    scopeId: str
+    kind: str
+    ownerTeam: str
+    status: Literal["open", "waiting", "done"]
+    dueAt: AwareDatetime
+    blocking: bool
+
+
+class Communication(Payload):
+    communicationId: str
+    channel: Literal["web", "phone", "email"]
+    purpose: str
+    status: str
+    updatedAt: AwareDatetime
+
+
+class CallState(Payload):
+    callId: str
+    caseId: str | None
+    mode: CallMode
+    version: int
+    state: Literal["ringing", "connected", "failed", "callback", "ended"] | None = None
+    terminalReason: str | None = None
+    summary: str
+    evidenceIds: list[str]
+
+
+class TranscriptSegment(Payload):
+    segmentId: str
+    callId: str
+    speaker: Literal["caller", "staff", "assistant"]
+    sequence: int
+    occurredAt: AwareDatetime
+    text: str
+    isFinal: bool
+
+
+class Suggestion(Payload):
+    suggestionId: str
+    caseId: str
+    callId: str
+    basedOnSegmentId: str | None
+    summary: str
+    suggestedReply: str
+    nextAction: str
+    evidenceIds: list[str]
+    createdAt: AwareDatetime
+
+
+class OpsCase(GuestCase):
+    version: int
+    replyOwner: Literal["assistant", "staff"]
+    attempts: list[Attempt]
+    evidence: list[Evidence]
+    workItems: list[WorkItem]
+    communications: list[Communication]
+    activeCall: CallState | None
+    latestSuggestion: Suggestion | None
+
+
+class CaseQueueItem(CaseSummary):
+    playbookId: str
+
+
+class CasePage(Payload):
+    items: list[CaseQueueItem]
+    nextCursor: str | None
+
+
+class CallPage(Payload):
+    items: list[CallState]
+    nextCursor: str | None
+
+
+class TurnReceipt(Payload):
+    eventId: str
+    caseId: str
+
+
+class ActionReceipt(TurnReceipt):
+    version: int
+    communicationId: str | None = None
+    callId: str | None = None
+
+
+class Versioned(Payload):
+    requestId: Key
+    expectedVersion: int = Field(ge=0)
+
+
+class TakeOver(Versioned):
+    type: Literal["take_over"]
+    data: Payload
+
+
+class UpdateMessage(Payload):
+    channel: Literal["web", "email"]
+    text: Text
+
+
+class SendUpdate(Versioned):
+    type: Literal["send_update"]
+    data: UpdateMessage
+
+
+class Outreach(Payload):
+    contactId: Key
+    channel: Literal["phone", "email"]
+    purpose: Key
+    message: Text
+
+
+class ContactParty(Versioned):
+    type: Literal["contact_party"]
+    data: Outreach
+
+
+class Observation(Payload):
+    kind: Key
+    sourceRef: Key
+    summary: Text
+
+
+class RecordObservation(Versioned):
+    type: Literal["record_observation"]
+    data: Observation
+
+
+class WorkChange(Payload):
+    workId: Key
+    status: Literal["open", "waiting", "done"]
+    ownerTeam: Key
+    dueAt: AwareDatetime
+    evidenceIds: list[Key]
+
+
+class UpdateWork(Versioned):
+    type: Literal["update_work"]
+    data: WorkChange
+
+
+class Lookup(Payload):
+    callId: Key
+    question: Text
+
+
+class RequestLookup(Versioned):
+    type: Literal["request_lookup"]
+    data: Lookup
+
+
+Action = Annotated[
+    TakeOver | SendUpdate | ContactParty | RecordObservation | UpdateWork | RequestLookup,
+    Field(discriminator="type"),
+]
+
+
+class PhoneCodeRequest(Payload):
+    caseId: Key | None = None
+
+
+class PhoneCode(Payload):
+    code: str
+    dialNumber: str
+    expiresAt: AwareDatetime
+
+
+class AcceptCall(Versioned):
+    allowLiveAssist: bool
+
+
+class EventBase(Payload):
+    eventId: str | None
+    caseId: str
+    occurredAt: AwareDatetime
+
+
+class CaseUpdated(EventBase):
+    type: Literal["case.updated"]
+    data: dict
+
+
+class CallEvent(EventBase):
+    type: Literal["handoff.requested", "call.state"]
+    data: CallState
+
+
+class TranscriptEvent(EventBase):
+    type: Literal["transcript.segment"]
+    data: TranscriptSegment
+
+
+class SuggestionEvent(EventBase):
+    type: Literal["suggestion.updated"]
+    data: Suggestion
+
+
+StaffEvent = Annotated[
+    CaseUpdated | CallEvent | TranscriptEvent | SuggestionEvent, Field(discriminator="type")
+]

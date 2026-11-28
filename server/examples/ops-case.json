@@ -1,0 +1,22 @@
+{
+  "caseId": "example-case-01",
+  "status": "open",
+  "ownerTeam": "Guest Communication",
+  "nextUpdateAt": "2026-11-28T11:00:00Z",
+  "messages": [
+    {
+      "messageId": "example-message-01",
+      "direction": "inbound",
+      "text": "Heating stopped again.",
+      "occurredAt": "2026-11-28T10:00:00Z"
+    }
+  ],
+  "version": 1,
+  "replyOwner": "assistant",
+  "attempts": [],
+  "evidence": [],
+  "workItems": [],
+  "communications": [],
+  "activeCall": null,
+  "latestSuggestion": null
+}

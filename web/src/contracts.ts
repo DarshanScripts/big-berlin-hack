@@ -16,7 +16,7 @@ export type GuestCase = z.infer<typeof guestCase>
 export const callMode = z.enum(['intake', 'autonomous', 'handoff_pending', 'staff_assist', 'staff_only', 'ended'])
 export const callReceipt = z.object({ callId: z.string(), caseId: z.string().nullable().optional(), mode: callMode, version: z.number().int() })
 export const callState = callReceipt.extend({
-	state: z.enum(['ringing', 'connected', 'failed', 'callback', 'ended']).optional(),
+	state: z.enum(['ringing', 'connected', 'failed', 'callback', 'ended']).nullish(),
 	terminalReason: z.string().nullish(), summary: z.string().optional(), evidenceIds: z.array(z.string()).optional(),
 })
 export const callOffer = callState.extend({

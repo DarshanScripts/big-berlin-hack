@@ -1,2 +1,4 @@
 /.env
 /var/
+/server/.venv/
+__pycache__/

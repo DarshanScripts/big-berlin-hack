@@ -30,14 +30,6 @@ npm run e2e
 
 ## Backend handoff
 
-The UI uses the HTTP routes, action payloads, and SSE event names in `plan.md`. `src/contracts.ts` defines provisional response schemas. `fixtures/scenarios.ts` contains the provisional shared examples until the backend publishes OpenAPI and scrubbed fixtures.
+Use the [case service runbook](../server/README.md) for dataset import, enrollment, and live mode. Staff can open **Arbio activity** from the support desk to see the monthly activity timeline and unit plot. Both use the imported challenge dataset. The plot groups units into ranges of message and finished repair counts.
 
-Confirm these parts of the wire format with the backend owner:
-
-- `POST /api/guest/cases` accepted `issueType` literals and `GET /api/guest/cases/{caseId}` message direction values.
-- `GET /api/ops/cases` summary fields and `GET /api/ops/cases/{caseId}` representations for `attempts[].summary`, `workItems[].blocking`, and `activeCall` brief and evidence IDs.
-- `GET /api/ops/calls` visibility of claimed and unbound calls, and how it and `call.state` expose ringing, connected, failed, and callback status. The fixture uses `state` and optional `terminalReason`.
-- SSE cursor expiry signaling. The client handles a `reset` event or a terminal stream response by fetching a snapshot and reopening without the expired cursor.
-- Enrollment role hint and how verified contact IDs are surfaced for `contact_party`. Until then, staff choose their portal and enter the verified contact ID supplied by their team.
-
-Live acceptance needs the backend running with enrolled scenario sessions, a Vonage application with team controlled caller and staff phones, and configured Resend and ClickHouse. Keep credentials in the server environment.
+FastAPI serves the current OpenAPI contract. See the case service runbook for the voice integration endpoints and provider requirements.

@@ -6,6 +6,7 @@ import { errorText, formatTime, usePoll } from './hooks'
 import { CallControls } from './staff-call'
 import { StaffActions } from './staff-actions'
 import { useStaffCase } from './staff-live'
+import { OpsHistory } from './ops-history'
 
 const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
@@ -63,6 +64,7 @@ function StaffQueue() {
 
 	return <>
 		<PageTitle focus={false}>Support desk</PageTitle>
+		{import.meta.env.MODE !== 'fixtures' && <a className="back" href="/ops/history">Arbio activity</a>}
 		<div className="desk-grid">
 			<section className="card">
 				<h2>Case queue</h2>
@@ -202,6 +204,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 }
 
 export function StaffPage({ path }: { path: string }) {
+	if (path === '/ops/history') return <OpsHistory />
 	const id = path.match(/^\/ops\/cases\/([^/]+)$/)?.[1]
 	return id ? <StaffWorkspace caseId={decodeURIComponent(id)} /> : <StaffQueue />
 }

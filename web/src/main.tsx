@@ -12,7 +12,7 @@ if (!root) throw new Error('Missing application root')
 createRoot(root).render(
 	<>
 		<a className="skip" href="#content">Skip to content</a>
-		<header className="masthead"><span className="brand">arbio.</span><span>{staff ? 'Staff workspace' : 'Guest portal'}</span></header>
+		<header className="masthead"><span className="brand">arbio.</span><span>{staff ? 'Staff workspace' : 'Guest portal'}</span>{import.meta.env.MODE === 'fixtures' && <span className="badge">Demo data</span>}</header>
 		<main id="content" tabIndex={-1} className={staff ? 'staff' : 'guest'}>
 			{staff ? <StaffPage path={path} /> : path === '/enroll' ? <Enrollment /> : <GuestPage path={path} />}
 		</main>
