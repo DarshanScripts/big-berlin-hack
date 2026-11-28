@@ -24,7 +24,7 @@ def make_app(tmp_path: Path) -> Callable[..., object]:
             DATABASE_PATH=str(db_file),
             ARBIO_PACK_PATH=str(Path(__file__).resolve().parents[2] / "var" / "arbio-pack"),
             ENABLE_WORKER=False,
-            VONAGE_WEBHOOK_SIGNATURE_SECRET="test-vonage-secret",
+            VONAGE_WEBHOOK_SIGNATURE_SECRET="test-vonage-webhook-signature-secret-32bytes",
             RESEND_WEBHOOK_SECRET="whsec_dGVzdC1yZXNlbmQtc2VjcmV0LWtleQ==",
             **overrides,
         )

@@ -706,6 +706,188 @@
         }
       }
     },
+    "/webhooks/vonage/answer": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Vonage Answer",
+        "operationId": "vonage_answer_webhooks_vonage_answer_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/vonage/input/{legToken}": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Vonage Input",
+        "operationId": "vonage_input_webhooks_vonage_input__legToken__post",
+        "parameters": [
+          {
+            "name": "legToken",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Legtoken"
+            }
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "code",
+              "title": "Step"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/vonage/events/{legToken}": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Vonage Events",
+        "operationId": "vonage_events_webhooks_vonage_events__legToken__post",
+        "parameters": [
+          {
+            "name": "legToken",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Legtoken"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/vonage/events": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Vonage Events",
+        "operationId": "vonage_events_webhooks_vonage_events_post",
+        "parameters": [
+          {
+            "name": "legToken",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Legtoken"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/webhooks/resend": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Resend Webhook",
+        "operationId": "resend_webhook_webhooks_resend_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "summary": "Health",

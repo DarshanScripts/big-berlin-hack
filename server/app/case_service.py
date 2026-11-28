@@ -977,6 +977,34 @@ class CaseService:
                         },
                         dedup_key=f"playbook:{case_id}:{event_id}",
                     )
+                if req.data.kind == "building_repair":
+                    due_iso = to_rfc3339(utc_now() + timedelta(hours=4)) or now_iso
+                    self.upsert_work_item(
+                        conn,
+                        org_id=identity.org_id,
+                        case_id=case_id,
+                        incident_id=req.data.source_ref,
+                        scope="building",
+                        scope_id=case_row["building_id"],
+                        kind="building_repair",
+                        owner_team="Berlin Property Management",
+                        due_at=due_iso,
+                        blocking=True,
+                    )
+                if req.data.kind == "relocation_requested":
+                    due_iso = to_rfc3339(utc_now() + timedelta(hours=2)) or now_iso
+                    self.upsert_work_item(
+                        conn,
+                        org_id=identity.org_id,
+                        case_id=case_id,
+                        incident_id=f"inc_reloc_{case_id}",
+                        scope="reservation",
+                        scope_id=case_row["reservation_id"],
+                        kind="relocation_check",
+                        owner_team="Central Ops",
+                        due_at=due_iso,
+                        blocking=False,
+                    )
 
             elif req.type == "update_work":
                 link_row = conn.execute(
