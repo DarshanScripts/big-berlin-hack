@@ -1,23 +1,28 @@
-# Repository Guidelines
+# Arbio handoff
 
-## Project Structure
+## Ownership and stack
 
-`arbio_mock_ui.html` is the interactive reference for Arbio’s guest reservation screens. Its `<style>` block contains the design tokens and embedded fonts. Elements marked with `data-view` define screens, and inline JavaScript handles navigation and forms. Images are embedded in the HTML.
+- This repository owns the guest and staff UI, case API, data import and retrieval, and email integration.
+- `web/` uses React, TypeScript, Vite, and Zod. `server/` uses Python 3.12 with uv, FastAPI, Pydantic, SQLite, ClickHouse Connect, and Resend.
+- The teammate owns voice and agent infrastructure, including Vonage, Gradium, and Gemini playbooks. Integrate through the authenticated voice endpoints in the [case service runbook](server/README.md).
 
-`prompt1.txt` records the hackathon notes. Follow its light-theme direction when building new UI. The dataset, team assignments, and implementation sequence are in [the project plan](plan.md).
+## Run the current app
 
-## Local Development
+- From the repo root, use `./start.sh --live` for Vite on port 5173 and FastAPI on port 8000. Use `./restart.sh --live` to switch modes and `./stop.sh` to stop the managed processes. Startup logs are in `var/arbio-local/`.
+- The [case service runbook](server/README.md) covers data import, enrollment, OpenAPI, and provider setup. Guest and staff sessions need separate browser profiles. Keep credentials and enrollment links out of commits, logs, and screenshots.
+- `/` opens guest support. `/ops` opens the four issue clusters and filterable table. Click a plot point or table row for the date and time timeline and event details. `/ops/queue` holds active cases and handoffs.
+- Live mode reads the pinned Arbio challenge snapshot and persisted case data. The snapshot is synthetic source data and its scenarios are read-only. `./start.sh --fixtures` runs the separate in-memory UI demo.
 
-Run `xdg-open ./arbio_mock_ui.html` from the repository root, or open the file directly in a browser. The mock runs without a build step. Use the **Screens** menu to jump to a page or switch the reservation between **Before** and **During** stay states.
+## Remaining work
 
-## Coding Style and Naming
+- Integrate the teammate's voice service and verify the real S01 takeover, transcript, and callback flow.
+- Verify hosted ClickHouse import and retrieval, plus Resend delivery and replies using team-controlled accounts. Finish shared repairs and automated follow-up scheduling.
+- Use [plan.md](plan.md) for product acceptance criteria, the [web runbook](web/README.md) for frontend checks, and `server/tests/` for the case API tests.
 
-Use tabs for nested markup, CSS declarations, and JavaScript blocks in the mock. Reuse tokens such as `--ark-brand` and `--ark-radius-card`. Follow the existing camelCase function names and kebab-case view identifiers. When changing navigation, keep targets such as `data-go="report-issue"` aligned with the corresponding `data-view`.
+## Available skills
 
-## Testing
+- Local workflow skills: `lean-build`, `investigate-first`, `surgical-patch`.
+- Addy Osmani skills: `agent-skills:frontend-ui-engineering`, `agent-skills:incremental-implementation`, `agent-skills:browser-testing-with-devtools`, `agent-skills:accessibility-engineering`.
+- pstack skills: `architect`, `typescript-best-practices`, `tdd`, `no-comments`, `principle-prove-it-works`.
 
-Verification for the mock is manual. The checkout has no configured test runner or coverage target. Exercise changes at widths below and above the 640px breakpoint. For example, open **Report an issue**, select a category, choose **Continue**, and use **Back** to verify that the category stays selected.
-
-## Commits and Pull Requests
-
-Git history is unavailable in this checkout. As a default, use a short imperative subject such as `Fix issue category selection`. In a pull request, describe the affected screen, list the checks performed, and link a related issue when available. Include screenshots for visual changes. Keep local `.env` values out of commits and screenshots.
+Use the relevant skills available in the next session and read their `SKILL.md` before applying them.

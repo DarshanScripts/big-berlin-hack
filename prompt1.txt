@@ -1,0 +1,18 @@
+addyosmani/agent-skills pack and the complete pstack pack from cursor/plugins for you are already available.
+You should invoke agent skills as you go. Use it like a expert handbook/manuel.
+Maybe these will be aprticularly relevant to you.
+Addy Osmani: planning-and-task-breakdown, incremental-implementation, frontend-ui-engineering, debugging-and-error-recovery.
+pstack: sharpen, architect, typescript-best-practices, tdd, principle-prove-it-works, no-comments, unslop.
+Cursor Team Kit: deslop.
+make sure to use no-comments,  tdd,  sharpen, architect, typescript-best-practices, and any and all skills you might need. dicover skills and use the useful ones.
+
+
+We are at hackathon. We are doing this track:
+From Guest Problem to Fixed
+by Arbio
+Data link: https://github.com/DarshanScripts/big-berlin-hack.git
+Make sure to download an look at this data before you plan, so that you consider that context.
+
+Refer this html template for UI we want.
+Please invoke taste skill and ui ux skills if any. We want same UI/font/accent color roundness/ curves. But light theme instead of dark.
+I am attaching there mock UI page: /home/adityaladawa/Desktop/bbh2/arbio_mock_ui.html
