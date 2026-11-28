@@ -7,6 +7,8 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
+From the repository root, `./start.sh` starts the local app, `./stop.sh` stops it, and `./restart.sh` restarts it in the last used mode. Use `./start.sh --fixtures` for demo data or `./start.sh --live` to start FastAPI and the web app. Without a mode, startup uses live mode if the server is present. Logs are under `var/arbio-local/`.
+
 The development server proxies same origin `/api` requests to FastAPI at `127.0.0.1:8000`. In production, serve `web/dist` with an HTML fallback for app routes. Route `/api` to FastAPI and keep SSE streaming enabled. The browser uses session cookies.
 
 Guest entry is `/`. Staff entry is `/ops`. Open an issued link at `/enroll?token=…` and choose the corresponding portal.

@@ -110,7 +110,7 @@ export function createFixtureApi() {
 				if (operation === 'accept' && offer.mode === 'handoff_pending' && !offer.state) {
 					changeCall({ state: 'ringing' })
 					const allow = 'allowLiveAssist' in data && data.allowLiveAssist === true
-					setTimeout(() => connect(allow), 650)
+					setTimeout(() => connect(allow), 1800)
 					return accepted(202, offer)
 				}
 				if (operation === 'pause-assist' && offer.mode === 'staff_assist') {

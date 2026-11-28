@@ -24,9 +24,11 @@ test('S01 pending offer, takeover, private assist and open repair', async ({ pag
 	await page.keyboard.press('Tab')
 	await expect(page.getByRole('button', { name: 'Accept Call' })).toBeFocused()
 	const accepted = page.waitForRequest('**/calls/call-s01/accept')
-	await page.keyboard.press('Enter')
+	await Promise.all([
+		expect(page.getByText('Ringing staff phone')).toBeVisible(),
+		page.keyboard.press('Enter'),
+	])
 	expect((await accepted).postDataJSON()).toMatchObject({ allowLiveAssist: true, expectedVersion: 7 })
-	await expect(page.getByText('Ringing staff phone')).toBeVisible()
 	await expect(page.getByText('Connected', { exact: true })).toBeVisible()
 	await expect(page.getByText('Is the heating repair still open?')).toBeVisible()
 	await expect(page.getByText('Is the heating', { exact: true })).toHaveCount(0)
@@ -60,7 +62,7 @@ test('S01 pending offer, takeover, private assist and open repair', async ({ pag
 	await expect(edit.getByLabel('Work status')).toHaveValue('waiting')
 	await edit.getByRole('button', { name: 'Update work: Heating repair' }).click()
 	await expect(page.getByText('waiting', { exact: true })).toBeVisible()
-	await expect(page.getByText('Open', { exact: true })).toBeVisible()
+	await expect(page.locator('dl').getByText('Open', { exact: true })).toBeVisible()
 	await expect(page.getByText('Berlin Property Management · Blocks closure')).toBeVisible()
 	expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(1280)
 	expect(errors).toEqual([])

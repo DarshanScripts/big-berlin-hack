@@ -17,13 +17,15 @@ export function CaseFacts({ item }: { item: GuestCase }) {
 }
 
 export function Conversation({ messages }: { messages: GuestCase['messages'] }) {
-	return <ol className="messages" aria-label="Case conversation" role="log">
-		{messages.map(message => {
-			const guest = message.direction === 'inbound' || message.direction === 'guest'
-			return <li key={message.messageId} className={guest ? 'guest-message' : 'support-message'}>
-				<div className="message-meta"><strong>{guest ? 'Guest' : 'Arbio Support'}</strong><time dateTime={message.occurredAt}>{formatTime(message.occurredAt)}</time></div>
-				<p>{message.text}</p>
-			</li>
-		})}
-	</ol>
+	return <div aria-label="Case conversation" role="log">
+		<ol className="messages">
+			{messages.map(message => {
+				const guest = message.direction === 'inbound' || message.direction === 'guest'
+				return <li key={message.messageId} className={guest ? 'guest-message' : 'support-message'}>
+					<div className="message-meta"><strong>{guest ? 'Guest' : 'Arbio Support'}</strong><time dateTime={message.occurredAt}>{formatTime(message.occurredAt)}</time></div>
+					<p>{message.text}</p>
+				</li>
+			})}
+		</ol>
+	</div>
 }
