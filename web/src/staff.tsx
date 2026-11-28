@@ -11,6 +11,7 @@ import { OpsSituation } from './ops-situation'
 import { CaseTimeline } from './case-timeline'
 import type { TimelineEvent } from './case-timeline'
 import type { TimelineIntel } from './ops-data'
+import { CopilotRail } from './copilot-rail'
 
 const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
@@ -66,12 +67,12 @@ function StaffQueue() {
 		return date(a) - date(b)
 	}), [cases.data])
 
-	return <>
-		<div className="ops-page-header">
+	return <div className="overview-cockpit">
+		<div className="cockpit-bar">
 			<PageTitle focus={false}>Case queue & handoffs</PageTitle>
 			<a className="text-link" href="/ops">Case overview</a>
 		</div>
-		<div className="desk-grid">
+		<div className="desk-grid compact-grid">
 			<section className="card">
 				<h2>Case queue</h2>
 				{cases.error && <p role="alert">{cases.error}</p>}
@@ -99,7 +100,7 @@ function StaffQueue() {
 				</div>
 			</section>
 		</div>
-	</>
+	</div>
 }
 
 function Sources({ ids, evidence }: { ids: string[]; evidence: OpsCase['evidence'] }) {
@@ -110,46 +111,46 @@ function Sources({ ids, evidence }: { ids: string[]; evidence: OpsCase['evidence
 }
 
 function CaseRecords({ item }: { item: OpsCase }) {
-	return <>
+	return <div className="compact-records-grid">
 		<section className="card">
 			<h2>Attempted fixes</h2>
-			{item.attempts.length === 0 && <p>No fixes recorded.</p>}
+			{item.attempts.length === 0 && <p className="muted">No fixes recorded.</p>}
 			<ul className="records">{item.attempts.map(attempt => <li key={attempt.eventId}>
 				<p>{attempt.summary}</p><time className="muted" dateTime={attempt.occurredAt}>{formatTime(attempt.occurredAt)}</time>
 				<Sources ids={attempt.evidenceIds} evidence={item.evidence} />
 			</li>)}</ul>
 		</section>
 		<section className="card">
-			<h2>Evidence</h2>
-			{item.evidence.length === 0 && <p>No evidence recorded.</p>}
-			<ul className="records">{item.evidence.map(source => <li key={source.evidenceId} id={'source-' + encodeURIComponent(source.evidenceId)} tabIndex={-1}>
-				<strong>{source.sourceRecordId}</strong><p>{source.excerpt}</p><p className="muted">{source.sourceType} · {formatTime(source.effectiveAt)}</p>
-			</li>)}</ul>
-		</section>
-		<section className="card">
 			<h2>Work items</h2>
-			{item.workItems.length === 0 && <p>No work assigned.</p>}
+			{item.workItems.length === 0 && <p className="muted">No work assigned.</p>}
 			<ul className="records">{item.workItems.map(work => <li key={work.workId}>
 				<div className="case-link"><strong>{work.kind}</strong><span className={'badge ' + work.status}>{work.status}</span></div>
 				<p>{work.ownerTeam} · {work.blocking ? 'Blocks closure' : 'Follow-up work'}</p><p className="muted">Due {formatTime(work.dueAt)}</p>
 			</li>)}</ul>
 		</section>
 		<section className="card">
+			<h2>Evidence</h2>
+			{item.evidence.length === 0 && <p className="muted">No evidence recorded.</p>}
+			<ul className="records">{item.evidence.map(source => <li key={source.evidenceId} id={'source-' + encodeURIComponent(source.evidenceId)} tabIndex={-1}>
+				<strong>{source.sourceRecordId}</strong><p>{source.excerpt}</p><p className="muted">{source.sourceType} · {formatTime(source.effectiveAt)}</p>
+			</li>)}</ul>
+		</section>
+		<section className="card">
 			<h2>Communications</h2>
-			{item.communications.length === 0 && <p>No communications recorded.</p>}
+			{item.communications.length === 0 && <p className="muted">No communications recorded.</p>}
 			<ul className="records">{item.communications.map(comms => <li key={comms.communicationId}>
 				<div className="case-link"><strong>{comms.purpose}</strong><span className="badge">{comms.status}</span></div>
 				<p className="muted">{comms.channel} · {formatTime(comms.updatedAt)}</p>
 			</li>)}</ul>
 		</section>
-	</>
+	</div>
 }
 
 function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSegment[]; suggestion?: Suggestion; evidence: OpsCase['evidence'] }) {
 	return <>
-		<section className="card">
+		<section className="card compact-card">
 			<h2>Call transcript</h2>
-			{segments.length === 0 && <p>No captions yet.</p>}
+			{segments.length === 0 && <p className="muted">No captions yet.</p>}
 			<ol aria-label="Call transcript" className="records">
 				{segments.map(segment => <li key={segment.sequence} className={segment.isFinal ? '' : 'muted'}>
 					<strong className="speaker">{segment.speaker}</strong>{!segment.isFinal && <span> · Interim</span>}
@@ -157,14 +158,14 @@ function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSeg
 				</li>)}
 			</ol>
 		</section>
-		<section className="card">
+		<section className="card compact-card">
 			<h2>Private suggestion</h2>
 			{suggestion ? <div className="stack" aria-live="polite">
 				<p>{suggestion.summary}</p>
 				<p><strong>Suggested reply</strong><br />{suggestion.suggestedReply}</p>
 				<p><strong>Next action</strong><br />{suggestion.nextAction}</p>
 				<Sources ids={suggestion.evidenceIds} evidence={evidence} />
-			</div> : <p>No suggestions yet.</p>}
+			</div> : <p className="muted">Auto-surfaces cited RAG facts while talking.</p>}
 		</section>
 	</>
 }
@@ -172,6 +173,7 @@ function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSeg
 function StaffWorkspace({ caseId }: { caseId: string }) {
 	const live = useStaffCase(caseId)
 	const [caseIntel, setCaseIntel] = useState<TimelineIntel>()
+	const [promptSeed, setPromptSeed] = useState<string>()
 	const item = live.snapshot
 	const call = live.call
 	const waiting = call?.mode === 'handoff_pending'
@@ -181,6 +183,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 	const events: TimelineEvent[] = [...live.signals]
 	const blockers = item?.workItems.filter(work => work.blocking && work.status !== 'done') ?? []
 	const caseTitle = item?.workItems[0]?.kind ?? 'Support case'
+
 	if (item) {
 		const first = item.messages[0]
 		if (first) events.push({
@@ -195,11 +198,11 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		events.push(...item.attempts.map((attempt): TimelineEvent => ({
 			id: attempt.eventId, kind: 'repair', timestamp: attempt.occurredAt, title: attempt.summary, detail: '',
 		})))
-		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email'].includes(source.sourceType))
+		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email', 'work_ticket', 'auto_text_notification'].includes(source.sourceType))
 			.map((source): TimelineEvent => ({
 				id: source.evidenceId,
-				kind: 'update',
-				channel: source.sourceType === 'inbound_email' ? 'gmail' : undefined,
+				kind: source.sourceType === 'work_ticket' ? 'repair' : 'update',
+				channel: source.sourceType === 'inbound_email' ? 'gmail' : source.sourceType === 'work_ticket' ? 'repair' : undefined,
 				state: source.sourceType === 'guest_confirmation' ? 'completed' : source.sourceType === 'technician_finding' ? 'critical' : 'assigned',
 				timestamp: source.effectiveAt,
 				title: source.sourceType.replaceAll('_', ' '),
@@ -230,65 +233,90 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 	const callSegments = live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))
 	const activeSuggestion = live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined
 	const voiceActive = Boolean(call && call.mode !== 'ended')
-	return <>
-		<a className="back" href="/ops">Back to overview</a>
-		<div className="workspace-title">
-			<PageTitle>Case workspace</PageTitle>
-			<span role="status" className="badge">{live.connection === 'live' ? 'Live updates' : live.connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
+
+	async function handleQuickAction(payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number }) {
+		if (!item) return
+		const dueAt = new Date(Date.now() + payload.etaHours * 3600 * 1000).toISOString()
+		if (payload.kind === 'ticket') {
+			await opsApi.action(item.caseId, {
+				requestId: 'qt-' + Date.now(),
+				expectedVersion: item.version,
+				type: 'create_work',
+				data: { kind: payload.title, scope: 'unit', ownerTeam: item.ownerTeam, dueAt, blocking: true },
+			})
+		} else {
+			await opsApi.action(item.caseId, {
+				requestId: 'qe-' + Date.now(),
+				expectedVersion: item.version,
+				type: 'send_update',
+				data: { channel: 'email', text: `${payload.title}: ${payload.detail}` },
+			})
+		}
+		await live.refresh()
+	}
+
+	return <div className="detail-cockpit case-cockpit">
+		<div className="cockpit-bar">
+			<div className="cockpit-bar-left">
+				<a className="back" href="/ops">← Overview</a>
+				<PageTitle>Case workspace</PageTitle>
+				<span role="status" className="badge">{live.connection === 'live' ? 'Live' : live.connection === 'connecting' ? 'Connecting' : 'Reconnecting'}</span>
+			</div>
+			{item && <CaseFacts item={item} />}
 		</div>
 		{live.error && <p role="alert">{live.error}</p>}
-		{item ? <>
-			<CaseFacts item={item} />
-			<CaseTimeline
-				events={events}
-				scopeId={item.caseId}
-				caseId={item.caseId}
-				title={caseTitle}
-				onIntel={setCaseIntel}
-				context={<div className="voice-studio-stack">
-				<section className={'card voice-studio-card call-card' + (voiceActive ? ' voice-active' : '')}>
-					<div className="voice-studio-head">
-						<span className={'voice-orb' + (voiceActive ? ' pulsing' : '')} aria-hidden="true" />
-						<div>
-							<h2>{waiting ? 'Pending call offer' : 'Voice agent · Human in the loop'}</h2>
-							<p className="muted">{call ? 'Live telephony & AI copilot' : caseIntel?.source === 'llm' ? 'Live Gemini case brief' : 'Voice agent on standby'}</p>
-						</div>
-					</div>
-					{voiceActive && <div className="voice-waves" aria-hidden="true"><span /><span /><span /><span /><span /></div>}
-					{brief && <p className="studio-brief">{brief}</p>}
-					{!call && caseIntel?.nextAction && <div className="studio-action-block">
-						<span className="studio-action-label">Recommended next step</span>
-						<p>{caseIntel.nextAction}</p>
-					</div>}
-					{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
-					{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active call.</p>}
-				</section>
-				<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />
-				<section className="card timeline-followup">
-					<h2>Follow-up & verification</h2>
-					<dl>
-						<dt>Next reminder</dt>
-						<dd>{item.nextUpdateAt ? formatTime(item.nextUpdateAt) : '—'}</dd>
-						<dt>Verification</dt>
-						<dd>{item.status === 'closed' ? 'Case closed' : blockers.length
-							? blockers.length + ' blocking work ' + (blockers.length === 1 ? 'item' : 'items')
-							: 'Awaiting confirmation or guest update'}</dd>
-					</dl>
-				</section>
-			</div>} />
-			<div className="desk-grid">
-				<div>
-					<section className="card"><h2>Guest conversation</h2>
-						{item.messages.length ? <Conversation messages={item.messages} /> : <p>No messages yet.</p>}
+		{item ? <CaseTimeline
+			events={events}
+			scopeId={item.caseId}
+			caseId={item.caseId}
+			title={caseTitle}
+			onIntel={setCaseIntel}
+			onAskCopilot={q => setPromptSeed(q)}
+			footer={<div className="case-dock">
+				<div className="case-dock-col">
+					<section className="card compact-card">
+						<h2>Guest conversation</h2>
+						{item.messages.length ? <Conversation messages={item.messages} /> : <p className="muted">No messages yet.</p>}
 					</section>
 					<CaseRecords item={item} />
 				</div>
-				<div>
+				<div className="case-dock-col">
 					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
 				</div>
-			</div>
-		</> : !live.error && <p role="status">Loading case workspace…</p>}
-	</>
+			</div>}
+			context={<CopilotRail
+				scopeType="case"
+				scopeId={item.caseId}
+				title={waiting ? 'Pending call offer' : 'Arbio Copilot · Voice'}
+				subtitle={call ? 'Real-time transcription & ClickHouse RAG' : 'Live RAG assistant & voice handoff'}
+				activeVoice={voiceActive}
+				promptSeed={promptSeed}
+				onPromptConsumed={() => setPromptSeed(undefined)}
+				onQuickAction={handleQuickAction}
+				topContent={<div className="voice-studio-stack">
+					<section className={'card compact-card call-card' + (voiceActive ? ' voice-active' : '')}>
+						{brief && <p className="studio-brief">{brief}</p>}
+						{!call && caseIntel?.nextAction && <div className="studio-action-block">
+							<span className="studio-action-label">Recommended next step</span>
+							<p>{caseIntel.nextAction}</p>
+						</div>}
+						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
+						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active voice call.</p>}
+					</section>
+					<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />
+					<section className="card compact-card timeline-followup">
+						<h2>Follow-up & verification</h2>
+						<dl className="followup-dl">
+							<div><dt>Next reminder</dt><dd>{item.nextUpdateAt ? formatTime(item.nextUpdateAt) : '—'}</dd></div>
+							<div><dt>Verification</dt><dd>{item.status === 'closed' ? 'Case closed' : blockers.length
+								? blockers.length + ' blocking work ' + (blockers.length === 1 ? 'item' : 'items')
+								: 'Awaiting confirmation or guest update'}</dd></div>
+						</dl>
+					</section>
+				</div>}
+			/>}
+		/> : !live.error && <p role="status">Loading case workspace…</p>}
+	</div>
 }
 
 export function StaffPage({ path }: { path: string }) {

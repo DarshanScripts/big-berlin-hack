@@ -129,6 +129,8 @@ class CaseQueueItem(CaseSummary):
     playbookId: str
     title: str | None = None
     cluster: Literal["arrivals", "repairs", "stay", "bookings"] | None = None
+    urgencyScore: int | None = None
+    priorityScore: int | None = None
 
 
 class CasePage(Payload):
@@ -218,8 +220,32 @@ class RequestLookup(Versioned):
     data: Lookup
 
 
+class NewWork(Payload):
+    kind: Key
+    scope: Literal["reservation", "unit", "building"] = "unit"
+    ownerTeam: Key
+    dueAt: AwareDatetime
+    blocking: bool = True
+    sharedIncidentId: Key | None = None
+
+
+class CreateWork(Versioned):
+    type: Literal["create_work"]
+    data: NewWork
+
+
+class FollowupPlan(Payload):
+    dueAt: AwareDatetime
+    purpose: Key
+
+
+class ScheduleFollowup(Versioned):
+    type: Literal["schedule_followup"]
+    data: FollowupPlan
+
+
 Action = Annotated[
-    TakeOver | SendUpdate | ContactParty | RecordObservation | UpdateWork | RequestLookup,
+    TakeOver | SendUpdate | ContactParty | RecordObservation | UpdateWork | RequestLookup | CreateWork | ScheduleFollowup,
     Field(discriminator="type"),
 ]
 

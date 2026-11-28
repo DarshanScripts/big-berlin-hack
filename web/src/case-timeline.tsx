@@ -134,6 +134,15 @@ function dominantTone(group: AnnotatedEvent[]): EventTone {
 	return 'completed-older'
 }
 
+function toneStatusLabel(tone: EventTone): string {
+	switch (tone) {
+		case 'critical': return 'Open / Urgent'
+		case 'assigned': return 'Assigned / In progress'
+		case 'completed-latest': return 'Latest completed'
+		case 'completed-older': return 'Completed earlier'
+	}
+}
+
 function plotEvents(events: AnnotatedEvent[], period: string, kind: string) {
 	const end = events.length ? datePosition(new Date(events[events.length - 1].timestamp)) : 0
 	const oldest = events.length ? datePosition(new Date(events[0].timestamp)) : 0
@@ -160,12 +169,12 @@ function plotEvents(events: AnnotatedEvent[], period: string, kind: string) {
 		latestByDay.set(day, { minute: time, point })
 	}
 	const ticks = []
-	const tickInterval = Math.max(1, Math.ceil(span / 8))
+	const tickInterval = Math.max(1, Math.ceil(span / 7))
 	if (events.length) {
 		for (let day = start; day <= end; day += tickInterval * dayMs) ticks.push({ day, x: x(day) })
 		if (ticks.at(-1)?.day !== end) ticks.push({ day: end, x: x(end) })
 	}
-	return { points, ticks, filtered, width: Math.max(540, Math.min(1140, (span + 1) * 112)) }
+	return { points, ticks, filtered, width: Math.max(460, Math.min(960, (span + 1) * 96)) }
 }
 
 function TimelineLines({ points }: { points: Point[] }) {
@@ -182,8 +191,8 @@ function TimelineLines({ points }: { points: Point[] }) {
 			const context = element.getContext('2d')
 			if (!context || points.length < 2) return
 			context.scale(scale, scale)
-			context.lineWidth = 2.2
-			context.strokeStyle = 'rgba(18, 18, 18, 0.14)'
+			context.lineWidth = 2
+			context.strokeStyle = 'rgba(18, 18, 18, 0.16)'
 			context.lineCap = 'round'
 			context.beginPath()
 			points.forEach((point, index) => {
@@ -264,25 +273,32 @@ function useTimelineIntel(
 export function CaseTimeline({
 	events,
 	context,
+	footer,
 	scopeId,
 	title,
 	caseId,
 	onIntel,
+	onAskCopilot,
 }: {
 	events: TimelineEvent[]
 	context: ReactNode
+	footer?: ReactNode
 	scopeId?: string
 	title?: string
 	caseId?: string
 	onIntel?: (intel: TimelineIntel) => void
+	onAskCopilot?: (question: string) => void
 }) {
 	const [period, setPeriod] = useState('7')
 	const [kind, setKind] = useState('all')
 	const [selectedEventId, setSelectedEventId] = useState<string>()
+	const [modalEventId, setModalEventId] = useState<string | null>(null)
 	const intel = useTimelineIntel(events, scopeId, title, caseId, onIntel)
 	const annotated = useMemo(() => annotateEvents(events, intel), [events, intel])
 	const { points, ticks, filtered, width } = useMemo(() => plotEvents(annotated, period, kind), [annotated, period, kind])
 	const activeEvent = filtered.find(item => item.id === selectedEventId) ?? filtered.at(-1)
+	const modalEvent = modalEventId ? filtered.find(item => item.id === modalEventId) : undefined
+	const modalPoint = modalEvent ? points.find(point => point.events.some(e => e.id === modalEvent.id)) : undefined
 	const activePoint = points.find(point => point.events.some(e => e.id === activeEvent?.id)) ?? points.at(-1)
 	const activeKinds = [...new Set(events.map(event => event.kind))]
 	const subwayRef = useRef<HTMLOListElement>(null)
@@ -294,29 +310,46 @@ export function CaseTimeline({
 		target?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
 	}, [activeEventId])
 
-	return <div className="case-timeline-layout">
-		<div className="timeline-main">
-			<section className="lucid-canvas timeline-card" aria-labelledby="timeline-title">
-				<div className="section-heading">
-					<h2 id="timeline-title">Case timeline</h2>
-					<div className="timeline-filters">
-						<label className="chart-control">Event type
-							<select value={kind} onChange={event => setKind(event.target.value)}>
-								<option value="all">All events</option>
-								{activeKinds.map(value => <option key={value} value={value}>{kinds[value]}</option>)}
-							</select>
-						</label>
-						<label className="chart-control">Date range
-							<select value={period} onChange={event => setPeriod(event.target.value)}>
-								<option value="7">Latest 7 days</option>
-								<option value="30">Latest 30 days</option>
-								<option value="all">All dates</option>
-							</select>
-						</label>
+	useEffect(() => {
+		if (!modalEventId) return
+		const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModalEventId(null) }
+		window.addEventListener('keydown', onKey)
+		return () => window.removeEventListener('keydown', onKey)
+	}, [modalEventId])
+
+	return <>
+		<div className="cockpit-grid">
+			<div className="cockpit-left">
+				<section className="m-sheet plot-sheet" aria-labelledby="timeline-title">
+					<div className="sheet-bar">
+						<div className="sheet-bar-left">
+							<h2 id="timeline-title">Case timeline</h2>
+							<div className="legend-inline">
+								<span className="tone-dot" data-tone="critical">Urgent</span>
+								<span className="tone-dot" data-tone="assigned">Assigned</span>
+								<span className="tone-dot" data-tone="completed-latest">Latest done</span>
+								<span className="tone-dot" data-tone="completed-older">Earlier</span>
+							</div>
+						</div>
+						<div className="timeline-filters">
+							<label className="inline-select">
+								<span className="sr-only">Event type</span>
+								<select value={kind} onChange={event => setKind(event.target.value)} aria-label="Event type">
+									<option value="all">All types</option>
+									{activeKinds.map(value => <option key={value} value={value}>{kinds[value]}</option>)}
+								</select>
+							</label>
+							<label className="inline-select">
+								<span className="sr-only">Date range</span>
+								<select value={period} onChange={event => setPeriod(event.target.value)} aria-label="Date range">
+									<option value="7">7 days</option>
+									<option value="30">30 days</option>
+									<option value="all">All dates</option>
+								</select>
+							</label>
+						</div>
 					</div>
-				</div>
-				{points.length ? <>
-					<div className="case-plot-scroll">
+					{points.length ? <div className="case-plot-scroll">
 						<div className="case-plot" style={{ minWidth: width }} role="group" aria-label="Case events by date and time">
 							<span className="time-axis-label">Time</span>
 							<div className="case-plot-field">
@@ -340,7 +373,7 @@ export function CaseTimeline({
 										aria-label={displayDate.format(new Date(topEvent.timestamp)) + ' · ' + topEvent.snap}
 										title={point.events.map(e => e.snap + ': ' + e.title).join('\n')}
 										style={{ left: point.x + '%', top: point.y + '%' }}
-										onClick={() => setSelectedEventId(topEvent.id)}>
+										onClick={() => { setSelectedEventId(topEvent.id); setModalEventId(topEvent.id) }}>
 										{layers >= 3 && <span className="cnn-layer cnn-layer-back" data-tone={point.events[0].tone} aria-hidden="true" />}
 										{layers >= 2 && <span className="cnn-layer cnn-layer-mid" data-tone={point.events[point.events.length - 2].tone} aria-hidden="true" />}
 										<span className="cnn-layer cnn-layer-front" data-tone={tone}>
@@ -350,26 +383,17 @@ export function CaseTimeline({
 									</button>
 								})}
 							</div>
-							<span className="date-axis-label">Date</span>
+							<span className="date-axis-label">Date · Europe/Berlin</span>
 						</div>
-					</div>
-					<div className="timeline-legend">
-						<span className="tone-pill" data-tone="critical">Urgent</span>
-						<span className="tone-pill" data-tone="assigned">Assigned</span>
-						<span className="tone-pill" data-tone="completed-latest">Latest done</span>
-						<span className="tone-pill" data-tone="completed-older">Earlier done</span>
-						<span className="timeline-timezone">Europe/Berlin</span>
-					</div>
-				</> : <p role="status">{events.length ? 'No events match these filters.' : 'No timestamped events recorded.'}</p>}
-			</section>
+					</div> : <p role="status">{events.length ? 'No events match these filters.' : 'No timestamped events recorded.'}</p>}
+				</section>
 
-			<section className="lucid-canvas subway-section" aria-labelledby="subway-title">
-				<div className="section-heading">
-					<h2 id="subway-title">Event flow</h2>
-					<span className="muted">Chronological subway track · click any station</span>
-				</div>
-				{filtered.length ? <>
-					<div className="subway-scroll">
+				<section className="m-sheet subway-sheet" aria-labelledby="subway-title">
+					<div className="sheet-bar">
+						<h2 id="subway-title">Event flow</h2>
+						<span className="muted">Click any node for complete details</span>
+					</div>
+					{filtered.length ? <div className="subway-scroll">
 						<ol className="subway-track" ref={subwayRef}>
 							{filtered.map(event => {
 								const selected = activeEvent?.id === event.id
@@ -379,8 +403,8 @@ export function CaseTimeline({
 										data-event-id={event.id}
 										data-tone={event.tone}
 										aria-pressed={selected}
-										onClick={() => setSelectedEventId(event.id)}>
-										<span className="subway-emblem" data-channel={event.resolvedChannel}>
+										onClick={() => { setSelectedEventId(event.id); setModalEventId(event.id) }}>
+										<span className="subway-ring" data-tone={event.tone}>
 											<ChannelIcon channel={event.resolvedChannel} size={16} />
 										</span>
 										<span className="subway-snap">{event.snap}</span>
@@ -389,29 +413,55 @@ export function CaseTimeline({
 								</li>
 							})}
 						</ol>
-					</div>
-					<section className="subway-detail" aria-labelledby="selection-title">
-						<div className="subway-detail-head">
-							<h2 id="selection-title">Event details</h2>
-							{activeEvent && <span className="channel-chip" data-tone={activeEvent.tone}>
-								<ChannelIcon channel={activeEvent.resolvedChannel} size={14} />
-								{activeEvent.resolvedSourceLabel}
-							</span>}
-						</div>
-						<div aria-live="polite">
-							{activeEvent ? <div className="subway-detail-body">
-								<time className="muted" dateTime={activeEvent.timestamp}>{displayDate.format(new Date(activeEvent.timestamp))}</time>
-								<h3>{activeEvent.title}</h3>
-								{activeEvent.detail && <p>{activeEvent.detail}</p>}
-							</div> : <p>Select a station to see its details.</p>}
-						</div>
-					</section>
-				</> : <p className="muted">No events on the line yet.</p>}
-			</section>
+					</div> : <p className="muted">No events on the line yet.</p>}
+				</section>
+
+				{footer}
+			</div>
+
+			<aside className="cockpit-right" aria-label="AI copilot, transcripts, and voice handoff">
+				{context}
+			</aside>
 		</div>
 
-		<aside className="voice-studio-rail" aria-label="Voice agent and human in the loop">
-			{context}
-		</aside>
-	</div>
+		{modalEvent && <div className="m-modal" role="dialog" aria-modal="true" aria-labelledby="modal-event-title">
+			<div className="m-modal-backdrop" onClick={() => setModalEventId(null)} />
+			<div className="m-modal-card">
+				<div className="m-modal-head">
+					<div className="m-modal-meta">
+						<span className="channel-chip" data-tone={modalEvent.tone}>
+							<ChannelIcon channel={modalEvent.resolvedChannel} size={14} />
+							{modalEvent.resolvedSourceLabel}
+						</span>
+						<span className="tone-dot" data-tone={modalEvent.tone}>{toneStatusLabel(modalEvent.tone)}</span>
+					</div>
+					<button type="button" className="icon-btn" aria-label="Close details" onClick={() => setModalEventId(null)}>×</button>
+				</div>
+				<time className="muted" dateTime={modalEvent.timestamp}>{displayDate.format(new Date(modalEvent.timestamp))}</time>
+				<h2 id="modal-event-title">{modalEvent.title}</h2>
+				<div className="m-modal-content">
+					<p>{modalEvent.detail || 'No additional narrative recorded for this timestamp.'}</p>
+				</div>
+				{modalPoint && modalPoint.events.length > 1 && <div className="m-modal-stack-context">
+					<h3>Other events in this time stack ({modalPoint.events.length})</h3>
+					<ul>
+						{modalPoint.events.map(ev => <li key={ev.id}>
+							<button type="button" className={'stack-item-btn' + (ev.id === modalEvent.id ? ' active' : '')} onClick={() => { setSelectedEventId(ev.id); setModalEventId(ev.id) }}>
+								<span className="tone-dot" data-tone={ev.tone}>{ev.snap}</span>
+								<span>{ev.title}</span>
+								<time className="muted" dateTime={ev.timestamp}>{shortStamp.format(new Date(ev.timestamp))}</time>
+							</button>
+						</li>)}
+					</ul>
+				</div>}
+				<div className="m-modal-actions">
+					{onAskCopilot && <button type="button" onClick={() => {
+						onAskCopilot(`Analyze this ${modalEvent.resolvedSourceLabel} event ("${modalEvent.title}"): ${modalEvent.detail.slice(0, 260)}`)
+						setModalEventId(null)
+					}}>Ask RAG Copilot about this</button>}
+					<button type="button" className="secondary" onClick={() => setModalEventId(null)}>Close</button>
+				</div>
+			</div>
+		</div>}
+	</>
 }

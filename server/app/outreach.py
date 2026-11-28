@@ -131,9 +131,41 @@ def send(job):
         complete(job, "needs_review")
 
 
+def process_followups():
+    cutoff = now().isoformat()
+    with transaction(write=True) as db:
+        rows = db.execute(
+            "SELECT id, case_id, payload FROM jobs WHERE kind='followup' AND state='queued' AND json_extract(payload,'$.dueAt')<=? LIMIT 10",
+            (cutoff,),
+        ).fetchall()
+        for row in rows:
+            payload = json.loads(row["payload"])
+            db.execute("UPDATE jobs SET state='done' WHERE id=?", (row["id"],))
+            crow = db.execute("SELECT snapshot FROM cases WHERE id=?", (row["case_id"],)).fetchone()
+            if not crow:
+                continue
+            item = json.loads(crow["snapshot"])
+            if item.get("status") == "closed":
+                continue
+            item["evidence"].append(dict(
+                evidenceId=f"fu-{row['id'][:10]}",
+                sourceType="followup_due",
+                sourceRecordId=row["id"][:10],
+                scope="reservation",
+                scopeId=row["case_id"],
+                effectiveAt=cutoff,
+                excerpt=f"Scheduled follow-up due: {payload.get('purpose', 'Guest update')}",
+                visibility="staff",
+            ))
+            item["version"] += 1
+            db.execute("UPDATE cases SET snapshot=? WHERE id=?", (encode(item), row["case_id"]))
+            append_event(db, row["case_id"], "case.updated", {"reason": "followup_due", "version": item["version"]})
+
+
 async def worker():
     await asyncio.to_thread(recover)
     while True:
+        await asyncio.to_thread(process_followups)
         if configured():
             job = await asyncio.to_thread(claim)
             if job:

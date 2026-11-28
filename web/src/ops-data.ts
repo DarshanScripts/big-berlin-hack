@@ -19,6 +19,8 @@ export const situationRow = z.object({
 	units: z.array(z.string()),
 	snapshotAt: z.iso.datetime({ offset: true }),
 	liveCaseCount: z.number().int().optional(),
+	urgencyScore: z.number().int().optional(),
+	priorityScore: z.number().int().optional(),
 })
 
 export const situationSchema = situationRow.extend({
@@ -52,9 +54,22 @@ export const timelineIntelSchema = z.object({
 	})),
 })
 
+export const agentChatResponseSchema = z.object({
+	reply: z.string(),
+	citations: z.array(z.object({
+		id: z.string(),
+		sourceType: z.string(),
+		label: z.string(),
+		excerpt: z.string(),
+	})),
+	suggestedNextStep: z.string().nullish(),
+	source: z.enum(['rag_llm', 'rag_derived']),
+})
+
 export type Cluster = z.infer<typeof cluster>
 export type TimelineIntel = z.infer<typeof timelineIntelSchema>
 export type SourceChannel = z.infer<typeof channelSchema>
+export type AgentChatResponse = z.infer<typeof agentChatResponseSchema>
 
 export function channelLabel(channel: SourceChannel): string {
 	switch (channel) {

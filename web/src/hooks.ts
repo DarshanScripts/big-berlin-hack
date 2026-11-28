@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export const formatTime = (time: string) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(time))
 export const errorText = (error: unknown) => error instanceof Error ? error.message : 'Request failed. Try again.'
@@ -18,6 +18,15 @@ export function useRequestKey() {
 export function usePoll<T>(load: () => Promise<T>, interval: number) {
 	const [data, setData] = useState<T>()
 	const [error, setError] = useState('')
+	const refresh = useCallback(async () => {
+		try {
+			const result = await load()
+			setData(result)
+			setError('')
+		} catch (cause) {
+			setError(errorText(cause))
+		}
+	}, [load])
 	useEffect(() => {
 		let active = true
 		let timer: ReturnType<typeof setTimeout>
@@ -34,5 +43,5 @@ export function usePoll<T>(load: () => Promise<T>, interval: number) {
 		void poll()
 		return () => { active = false; clearTimeout(timer) }
 	}, [load, interval])
-	return { data, error }
+	return { data, error, refresh }
 }

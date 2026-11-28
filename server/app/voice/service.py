@@ -438,6 +438,38 @@ class VoiceService:
         )
         valid_case_ids = {e["evidenceId"] for e in snapshot.get("evidence", [])}
         suggestion["evidenceIds"] = [eid for eid in suggestion["evidenceIds"] if eid in valid_case_ids]
+        if "?" in question or any(
+            kw in question.lower()
+            for kw in ("which", "what", "when", "where", "how", "router", "wifi", "boiler", "repair", "code", "eta", "status")
+        ):
+            with transaction(write=True) as db:
+                row = db.execute("SELECT snapshot FROM cases WHERE id=? AND org=?", (case_id, org_id)).fetchone()
+                if row:
+                    snap = json.loads(row["snapshot"])
+                    comm_id = f"autotxt-{new_id()[:10]}"
+                    snap["communications"].append(dict(
+                        communicationId=comm_id,
+                        channel="web",
+                        purpose="Auto RAG info text",
+                        status="sent",
+                        updatedAt=now().isoformat(),
+                    ))
+                    snap["evidence"].append(dict(
+                        evidenceId=f"txt-{comm_id}",
+                        sourceType="auto_text_notification",
+                        sourceRecordId=comm_id,
+                        scope="unit",
+                        scopeId=snap["workItems"][0]["scopeId"] if snap.get("workItems") else case_id,
+                        effectiveAt=now().isoformat(),
+                        excerpt=f"Auto text sent to employee: {suggestion['summary']}",
+                        visibility="staff",
+                    ))
+                    snap["version"] += 1
+                    db.execute("UPDATE cases SET snapshot=? WHERE id=?", (json.dumps(snap), case_id))
+                    db.execute(
+                        "INSERT INTO events(id,case_id,type,at,visibility,data) VALUES (?,?,?,?,?,?)",
+                        (new_id(), case_id, "case.updated", now().isoformat(), "staff", json.dumps({"reason": "auto_text_notification", "version": snap["version"]})),
+                    )
         await self._publish_event(
             client,
             org_id,

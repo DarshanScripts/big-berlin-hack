@@ -130,6 +130,167 @@ def derive_case_title(work_items: list[dict[str, Any]], messages: list[dict[str,
     return "Guest support case"
 
 
+def score_priority_urgency(
+    *,
+    title: str,
+    cluster: Cluster,
+    texts: list[str] | None = None,
+    work_items: list[dict[str, Any]] | None = None,
+    active_call: dict[str, Any] | None = None,
+    status: str = "open",
+    overdue: bool = False,
+) -> tuple[int, int]:
+    combined = f"{title} {' '.join((texts or [])[-6:])}".lower()
+    if status == "closed":
+        return 18, 20
+
+    urgency = 36
+    priority = 42
+
+    if cluster == "repairs":
+        urgency += 18
+        priority += 16
+    elif cluster == "arrivals":
+        urgency += 16
+        priority += 10
+    elif cluster == "bookings":
+        urgency += 6
+        priority += 14
+    else:
+        urgency += 8
+        priority += 8
+
+    critical_words = (
+        "no heat", "heating", "boiler", "f.28", "cold", "asthma", "mould", "mold",
+        "police", "bed bug", "bites", "locked out", "cannot enter", "emergency",
+        "outage", "internet down", "no hot water", "cold shower", "leak", "urgent",
+    )
+    high_impact_words = (
+        "toddler", "child", "important call", "meeting", "five friends", "family",
+        "double book", "relocat", "refund", "compensation", "extension", "one more week",
+        "stay longer", "broken", "failed", "still needed",
+    )
+    urgency += min(34, sum(11 for term in critical_words if term in combined))
+    priority += min(34, sum(10 for term in high_impact_words if term in combined))
+
+    open_blockers = [w for w in (work_items or []) if w.get("blocking") and w.get("status") != "done"]
+    if open_blockers:
+        urgency += 14
+        priority += 12
+    if active_call and active_call.get("mode") == "handoff_pending":
+        urgency = max(urgency, 92)
+        priority = max(priority, 86)
+    elif active_call and active_call.get("mode") in {"staff_assist", "staff_only"}:
+        urgency = max(urgency, 84)
+        priority = max(priority, 78)
+    if overdue:
+        urgency += 12
+        priority += 8
+
+    seed = int(hashlib.sha256(title.encode()).hexdigest()[:4], 16)
+    jitter_u = (seed % 11) - 5
+    jitter_p = ((seed >> 4) % 11) - 5
+    return max(12, min(95, urgency + jitter_u)), max(12, min(95, priority + jitter_p))
+
+
+def answer_employee_rag(
+    *,
+    question: str,
+    scope_title: str,
+    context_records: list[dict[str, Any]],
+    knowledge_hits: list[dict[str, Any]],
+    work_items: list[dict[str, Any]],
+    history: list[dict[str, str]] | None = None,
+) -> dict[str, Any]:
+    all_citations: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in knowledge_hits + context_records:
+        cid = str(item.get("id") or "")
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        all_citations.append({
+            "id": cid,
+            "sourceType": str(item.get("sourceType") or "record"),
+            "label": str(item.get("label") or cid),
+            "excerpt": str(item.get("excerpt") or "")[:240],
+        })
+
+    if settings.google_api_key:
+        try:
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=settings.google_api_key)
+            prompt = json.dumps({
+                "instructions": (
+                    "You are Arbio's Employee Operations RAG Copilot. Answer the employee's question concisely, "
+                    "accurately, and directly using ONLY the supplied ClickHouse knowledge passages, unit equipment, "
+                    "repair history, messages, and open work items. Prefer current equipment and repair records over "
+                    "older knowledge notes. Cite exact citation IDs used. If the employee asks to create a ticket, "
+                    "email a guest/contractor, call a contact, or schedule a follow-up, also include a structured "
+                    "proposedAction with concise title and detail."
+                ),
+                "scopeTitle": scope_title,
+                "history": (history or [])[-6:],
+                "question": question,
+                "openWorkItems": work_items[:6],
+                "citations": all_citations[:14],
+            })
+            resp = client.models.generate_content(
+                model=settings.gemini_model,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema={
+                        "type": "OBJECT",
+                        "properties": {
+                            "reply": {"type": "STRING"},
+                            "citationIds": {"type": "ARRAY", "items": {"type": "STRING"}},
+                            "suggestedNextStep": {"type": "STRING"},
+                        },
+                        "required": ["reply", "citationIds"],
+                    },
+                    temperature=0.1,
+                ),
+            )
+            if resp.text:
+                parsed = json.loads(resp.text)
+                valid = {c["id"]: c for c in all_citations}
+                used = [valid[cid] for cid in parsed.get("citationIds", []) if cid in valid]
+                if not used:
+                    used = all_citations[:3]
+                return {
+                    "reply": str(parsed["reply"]).strip(),
+                    "citations": used[:5],
+                    "suggestedNextStep": str(parsed.get("suggestedNextStep") or "").strip() or None,
+                    "source": "rag_llm",
+                }
+        except Exception:
+            pass
+
+    q_terms = {w for w in re.findall(r"[a-z0-9.\-]{3,}", question.lower()) if w not in STOP_WORDS}
+    ranked = sorted(
+        all_citations,
+        key=lambda c: -sum(1 for t in q_terms if t in (c["label"] + " " + c["excerpt"]).lower()),
+    )
+    top = ranked[:3]
+    if top:
+        bullet = "; ".join(f"{c['label']}: {c['excerpt']}" for c in top[:2])
+        reply = f"Based on the scoped Arbio records for {scope_title}: {bullet}."
+    else:
+        reply = f"No additional scoped records matched that query for {scope_title}."
+    if work_items:
+        w = work_items[0]
+        reply += f" Active work: {w.get('kind')} ({w.get('ownerTeam')}, {w.get('status')}, due {w.get('dueAt', '')[:16]})."
+    return {
+        "reply": reply,
+        "citations": top,
+        "suggestedNextStep": "Use + to create a ticket with ETA or notify the guest/contractor directly." if work_items else None,
+        "source": "rag_derived",
+    }
+
+
 def _derived_snap(kind: str, title: str, detail: str) -> str:
     source = detail if kind in {"message", "transcript", "update"} and len(detail.strip()) >= 8 else f"{title} {detail}"
     tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9.\-!]{1,}", source)

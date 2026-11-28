@@ -46,6 +46,8 @@ export const caseSummary = guestCase.omit({ messages: true }).extend({
 	playbookId: z.string().optional(),
 	title: z.string().optional(),
 	cluster: z.enum(['arrivals', 'repairs', 'stay', 'bookings']).optional(),
+	urgencyScore: z.number().int().optional(),
+	priorityScore: z.number().int().optional(),
 })
 export const opsCase = guestCase.extend({
 	version: z.number().int(), replyOwner: z.enum(['assistant', 'staff']).optional(),
@@ -81,3 +83,5 @@ export type StaffAction =
 	| { type: 'record_observation'; data: { kind: string; sourceRef: string; summary: string } }
 	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[] } }
 	| { type: 'request_lookup'; data: { callId: string; question: string } }
+	| { type: 'create_work'; data: { kind: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
+	| { type: 'schedule_followup'; data: { dueAt: string; purpose: string } }
