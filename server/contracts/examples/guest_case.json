@@ -1,0 +1,20 @@
+{
+  "caseId": "cas_s09demo0001",
+  "status": "waiting",
+  "ownerTeam": "Guest Communication",
+  "nextUpdateAt": "2026-11-28T11:30:00Z",
+  "messages": [
+    {
+      "messageId": "evt_guest0001",
+      "direction": "inbound",
+      "text": "Internet has been down since 08:30. I already restarted the FRITZ!Box and have a client call at 11:00.",
+      "occurredAt": "2026-11-28T09:20:00Z"
+    },
+    {
+      "messageId": "evt_asst0002",
+      "direction": "outbound",
+      "text": "Thanks for confirming you already rebooted the FRITZ!Box 5590 Fiber. We opened connectivity tracking with Guest Communication and are checking the local fiber status; next update by 11:30 UTC.",
+      "occurredAt": "2026-11-28T09:21:10Z"
+    }
+  ]
+}

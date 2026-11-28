@@ -1,0 +1,91 @@
+[
+  {
+    "eventId": "sse_0001",
+    "type": "case.updated",
+    "caseId": "cas_s09demo0001",
+    "occurredAt": "2026-11-28T09:21:10Z",
+    "data": {
+      "status": "waiting",
+      "version": 4,
+      "ownerTeam": "Guest Communication"
+    }
+  },
+  {
+    "eventId": "sse_0002",
+    "type": "handoff.requested",
+    "caseId": "cas_s09demo0001",
+    "occurredAt": "2026-11-28T09:25:30Z",
+    "data": {
+      "callId": "call-001",
+      "caseId": "cas_s09demo0001",
+      "version": 7,
+      "mode": "handoff_pending",
+      "summary": "Verified stay Kanalblick Work and Stay. Internet down since 08:30; guest already rebooted FRITZ!Box 5590 Fiber; requests human assistance.",
+      "evidenceIds": [
+        "evd_equip0001",
+        "evd_repair0001"
+      ]
+    }
+  },
+  {
+    "eventId": "sse_0003",
+    "type": "call.state",
+    "caseId": "cas_s09demo0001",
+    "occurredAt": "2026-11-28T09:26:00Z",
+    "data": {
+      "callId": "call-001",
+      "caseId": "cas_s09demo0001",
+      "verifiedReservationId": "rsv-c3c3c18f9dec",
+      "assignedTeam": "Guest Communication",
+      "version": 7,
+      "mode": "handoff_pending",
+      "staffId": null,
+      "externalLegUuid": "leg-ext-demo-001",
+      "staffLegUuid": null,
+      "consent": {
+        "caller": {
+          "transcription": true,
+          "liveAssist": true,
+          "recordedAt": "2026-11-28T09:25:00Z",
+          "actor": "caller"
+        }
+      },
+      "terminalReason": null
+    }
+  },
+  {
+    "eventId": "sse_0004",
+    "type": "transcript.segment",
+    "caseId": "cas_s09demo0001",
+    "occurredAt": "2026-11-28T09:26:10Z",
+    "data": {
+      "segmentId": "seg_demo0002",
+      "callId": "call-001",
+      "speaker": "caller",
+      "sequence": 2,
+      "occurredAt": "2026-11-28T09:26:10Z",
+      "text": "Which router model is supposed to be in the cupboard?",
+      "isFinal": true
+    }
+  },
+  {
+    "eventId": "sse_0005",
+    "type": "suggestion.updated",
+    "caseId": "cas_s09demo0001",
+    "occurredAt": "2026-11-28T09:26:12Z",
+    "data": {
+      "suggestionId": "sug_demo0001",
+      "caseId": "cas_s09demo0001",
+      "callId": "call-001",
+      "basedOnSegmentId": "seg_demo0002",
+      "summary": "Current router is AVM FRITZ!Box 5590 Fiber (network KB12-5G), replacing the old Vodafone Station on 2026-11-15.",
+      "suggestedReply": "Your apartment has the FRITZ!Box 5590 Fiber on network KB12-5G. Since you already rebooted it, we are tracking the local fiber outage and will update you at 11:30 UTC.",
+      "nextAction": "Confirm local ISP status and keep connectivity monitoring open until guest confirms service is restored.",
+      "evidenceIds": [
+        "evd_equip0001",
+        "evd_repair0001"
+      ],
+      "createdAt": "2026-11-28T09:26:12Z"
+    }
+  }
+]

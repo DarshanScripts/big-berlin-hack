@@ -1,0 +1,135 @@
+{
+  "caseId": "cas_s09demo0001",
+  "status": "waiting",
+  "ownerTeam": "Guest Communication",
+  "nextUpdateAt": "2026-11-28T11:30:00Z",
+  "messages": [
+    {
+      "messageId": "evt_guest0001",
+      "direction": "inbound",
+      "text": "Internet has been down since 08:30. I already restarted the FRITZ!Box and have a client call at 11:00.",
+      "occurredAt": "2026-11-28T09:20:00Z"
+    },
+    {
+      "messageId": "evt_asst0002",
+      "direction": "outbound",
+      "text": "Thanks for confirming you already rebooted the FRITZ!Box 5590 Fiber. We opened connectivity tracking with Guest Communication and are checking the local fiber status; next update by 11:30 UTC.",
+      "occurredAt": "2026-11-28T09:21:10Z"
+    }
+  ],
+  "orgId": "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f",
+  "reservationId": "rsv-c3c3c18f9dec",
+  "unitId": "unt-467bd4d4d64f",
+  "playbookId": "S09",
+  "replyOwner": "assistant",
+  "fixEvidenceId": null,
+  "closingCommunicationId": null,
+  "version": 4,
+  "attempts": [
+    {
+      "eventId": "evt_attempt0001",
+      "occurredAt": "2026-11-28T09:20:00Z",
+      "actor": "guest",
+      "kind": "prior_attempt",
+      "summary": "Guest already rebooted the FRITZ!Box 5590 Fiber; Internet LED remained off.",
+      "evidenceIds": [
+        "evd_equip0001",
+        "evd_repair0001"
+      ]
+    }
+  ],
+  "evidence": [
+    {
+      "evidenceId": "evd_equip0001",
+      "sourceType": "equipment",
+      "sourceRecordId": "ame-5bdcdd085228",
+      "scope": "unit",
+      "scopeId": "unt-467bd4d4d64f",
+      "effectiveAt": "2026-11-15T15:30:00Z",
+      "excerpt": "Router: AVM FRITZ!Box 5590 Fiber (Hallway cupboard, top shelf). Replaced 15.11.2026; old one was a Vodafone Station.",
+      "visibility": "staff"
+    },
+    {
+      "evidenceId": "evd_repair0001",
+      "sourceType": "repair",
+      "sourceRecordId": "31906841",
+      "scope": "unit",
+      "scopeId": "unt-467bd4d4d64f",
+      "effectiveAt": "2026-11-15T14:30:00Z",
+      "excerpt": "Old Vodafone Station replaced by a FRITZ!Box 5590 Fiber. New network KB12-5G. 500 Mbit measured.",
+      "visibility": "staff"
+    },
+    {
+      "evidenceId": "evd_know0001",
+      "sourceType": "knowledge",
+      "sourceRecordId": "kne-4ce8284acf81",
+      "scope": "unit",
+      "scopeId": "unt-467bd4d4d64f",
+      "effectiveAt": "2025-10-01T00:00:00Z",
+      "excerpt": "Superseded note referenced old Vodafone Station and Kanalblick-12 network.",
+      "visibility": "staff"
+    }
+  ],
+  "workItems": [
+    {
+      "workId": "wrk_s09conn0001",
+      "incidentId": "inc_s09_unt-467bd4d4d64f",
+      "scope": "unit",
+      "scopeId": "unt-467bd4d4d64f",
+      "kind": "connectivity_monitoring",
+      "ownerTeam": "Guest Communication",
+      "status": "open",
+      "dueAt": "2026-11-28T13:00:00Z",
+      "blocking": true
+    }
+  ],
+  "communications": [
+    {
+      "communicationId": "com_email0001",
+      "caseId": "cas_s09demo0001",
+      "channel": "email",
+      "direction": "outbound",
+      "contactId": "cnt_guest_s09",
+      "purpose": "connectivity_status_update",
+      "status": "delivered",
+      "providerId": "re_demo_001",
+      "updateConveyed": true,
+      "createdAt": "2026-11-28T09:22:00Z",
+      "updatedAt": "2026-11-28T09:22:05Z"
+    }
+  ],
+  "activeCall": {
+    "callId": "call-001",
+    "caseId": "cas_s09demo0001",
+    "verifiedReservationId": "rsv-c3c3c18f9dec",
+    "assignedTeam": "Guest Communication",
+    "version": 7,
+    "mode": "handoff_pending",
+    "staffId": null,
+    "externalLegUuid": "leg-ext-demo-001",
+    "staffLegUuid": null,
+    "consent": {
+      "caller": {
+        "transcription": true,
+        "liveAssist": true,
+        "recordedAt": "2026-11-28T09:25:00Z",
+        "actor": "caller"
+      }
+    },
+    "terminalReason": null
+  },
+  "latestSuggestion": {
+    "suggestionId": "sug_demo0001",
+    "caseId": "cas_s09demo0001",
+    "callId": "call-001",
+    "basedOnSegmentId": "seg_demo0002",
+    "summary": "Current router is AVM FRITZ!Box 5590 Fiber (network KB12-5G), replacing the old Vodafone Station on 2026-11-15.",
+    "suggestedReply": "Your apartment has the FRITZ!Box 5590 Fiber on network KB12-5G. Since you already rebooted it, we are tracking the local fiber outage and will update you at 11:30 UTC.",
+    "nextAction": "Confirm local ISP status and keep connectivity monitoring open until guest confirms service is restored.",
+    "evidenceIds": [
+      "evd_equip0001",
+      "evd_repair0001"
+    ],
+    "createdAt": "2026-11-28T09:26:12Z"
+  }
+}

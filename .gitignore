@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+var/
+server/.venv/
+server/.pytest_cache/
+**/__pycache__/
+*.pyc
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+.DS_Store
+Thumbs.db

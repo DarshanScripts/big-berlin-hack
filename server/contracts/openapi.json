@@ -1,0 +1,2370 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Arbio From Guest Problem to Fixed API",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/session/enroll": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Enroll",
+        "operationId": "enroll_api_session_enroll_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/me": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "Current Session",
+        "operationId": "current_session_api_session_me_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionIdentity"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/guest/cases": {
+      "post": {
+        "tags": [
+          "guest"
+        ],
+        "summary": "Create Guest Case",
+        "operationId": "create_guest_case_api_guest_cases_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGuestCaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestCase"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/guest/cases/{caseId}": {
+      "get": {
+        "tags": [
+          "guest"
+        ],
+        "summary": "Get Guest Case",
+        "operationId": "get_guest_case_api_guest_cases__caseId__get",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Caseid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestCase"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/guest/cases/{caseId}/turns": {
+      "post": {
+        "tags": [
+          "guest"
+        ],
+        "summary": "Append Guest Turn",
+        "operationId": "append_guest_turn_api_guest_cases__caseId__turns_post",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Caseid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuestTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GuestTurnResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/guest/phone-code": {
+      "post": {
+        "tags": [
+          "guest"
+        ],
+        "summary": "Create Phone Code",
+        "operationId": "create_phone_code_api_guest_phone_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneCodeResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/cases": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "List Ops Cases",
+        "operationId": "list_ops_cases_api_ops_cases_get",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "ownerTeam",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ownerteam"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsCaseListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/calls": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "List Ops Calls",
+        "operationId": "list_ops_calls_api_ops_calls_get",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mode"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsCallListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/calls/{callId}/accept": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Accept Call",
+        "operationId": "accept_call_api_ops_calls__callId__accept_post",
+        "parameters": [
+          {
+            "name": "callId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Callid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptCallRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptCallResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/calls/{callId}/pause-assist": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Pause Assist",
+        "operationId": "pause_assist_api_ops_calls__callId__pause_assist_post",
+        "parameters": [
+          {
+            "name": "callId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Callid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PauseAssistRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PauseAssistResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/cases/{caseId}": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Get Ops Case",
+        "operationId": "get_ops_case_api_ops_cases__caseId__get",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Caseid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpsCase"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/cases/{caseId}/events": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Stream Ops Case Events",
+        "operationId": "stream_ops_case_events_api_ops_cases__caseId__events_get",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Caseid"
+            }
+          },
+          {
+            "name": "once",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Once"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/cases/{caseId}/actions": {
+      "post": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Staff Action",
+        "operationId": "staff_action_api_ops_cases__caseId__actions_post",
+        "parameters": [
+          {
+            "name": "caseId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Caseid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TakeOverActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SendUpdateActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ContactPartyActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RecordObservationActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UpdateWorkActionRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RequestLookupActionRequest"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "take_over": "#/components/schemas/TakeOverActionRequest",
+                    "send_update": "#/components/schemas/SendUpdateActionRequest",
+                    "contact_party": "#/components/schemas/ContactPartyActionRequest",
+                    "record_observation": "#/components/schemas/RecordObservationActionRequest",
+                    "update_work": "#/components/schemas/UpdateWorkActionRequest",
+                    "request_lookup": "#/components/schemas/RequestLookupActionRequest"
+                  }
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ops/metrics": {
+      "get": {
+        "tags": [
+          "ops"
+        ],
+        "summary": "Get Automation Metrics",
+        "operationId": "get_automation_metrics_api_ops_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationMetrics"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Health Health Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AcceptCallRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "allowLiveAssist": {
+            "type": "boolean",
+            "title": "Allowliveassist"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "allowLiveAssist"
+        ],
+        "title": "AcceptCallRequest"
+      },
+      "AcceptCallResponse": {
+        "properties": {
+          "callId": {
+            "type": "string",
+            "title": "Callid"
+          },
+          "caseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caseid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "intake",
+              "autonomous",
+              "handoff_pending",
+              "staff_assist",
+              "staff_only",
+              "ended"
+            ],
+            "title": "Mode"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "callId",
+          "mode",
+          "version"
+        ],
+        "title": "AcceptCallResponse"
+      },
+      "AttemptSummary": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "occurredAt": {
+            "type": "string",
+            "title": "Occurredat"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "evidenceIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidenceids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eventId",
+          "occurredAt",
+          "actor",
+          "kind",
+          "summary"
+        ],
+        "title": "AttemptSummary"
+      },
+      "AutomationMetrics": {
+        "properties": {
+          "eligibleTasksStarted": {
+            "type": "integer",
+            "title": "Eligibletasksstarted"
+          },
+          "autonomousCompleted": {
+            "type": "integer",
+            "title": "Autonomouscompleted"
+          },
+          "automationRate": {
+            "type": "number",
+            "title": "Automationrate"
+          },
+          "totalCases": {
+            "type": "integer",
+            "title": "Totalcases"
+          },
+          "handoffCases": {
+            "type": "integer",
+            "title": "Handoffcases"
+          },
+          "handoffRate": {
+            "type": "number",
+            "title": "Handoffrate"
+          },
+          "reopenedCases": {
+            "type": "integer",
+            "title": "Reopenedcases"
+          },
+          "reopeningRate": {
+            "type": "number",
+            "title": "Reopeningrate"
+          },
+          "windowStart": {
+            "type": "string",
+            "title": "Windowstart"
+          },
+          "windowEnd": {
+            "type": "string",
+            "title": "Windowend"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eligibleTasksStarted",
+          "autonomousCompleted",
+          "automationRate",
+          "totalCases",
+          "handoffCases",
+          "handoffRate",
+          "reopenedCases",
+          "reopeningRate",
+          "windowStart",
+          "windowEnd"
+        ],
+        "title": "AutomationMetrics"
+      },
+      "CallRecord": {
+        "properties": {
+          "callId": {
+            "type": "string",
+            "title": "Callid"
+          },
+          "caseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caseid"
+          },
+          "verifiedReservationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifiedreservationid"
+          },
+          "assignedTeam": {
+            "type": "string",
+            "title": "Assignedteam"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "intake",
+              "autonomous",
+              "handoff_pending",
+              "staff_assist",
+              "staff_only",
+              "ended"
+            ],
+            "title": "Mode"
+          },
+          "staffId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staffid"
+          },
+          "externalLegUuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Externalleguuid"
+          },
+          "staffLegUuid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staffleguuid"
+          },
+          "consent": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LegConsent"
+            },
+            "type": "object",
+            "title": "Consent"
+          },
+          "terminalReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminalreason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "callId",
+          "assignedTeam",
+          "version",
+          "mode"
+        ],
+        "title": "CallRecord"
+      },
+      "Communication": {
+        "properties": {
+          "communicationId": {
+            "type": "string",
+            "title": "Communicationid"
+          },
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "web",
+              "phone",
+              "email"
+            ],
+            "title": "Channel"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "title": "Direction"
+          },
+          "contactId": {
+            "type": "string",
+            "title": "Contactid"
+          },
+          "purpose": {
+            "type": "string",
+            "title": "Purpose"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "providerId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providerid"
+          },
+          "updateConveyed": {
+            "type": "boolean",
+            "title": "Updateconveyed",
+            "default": false
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "communicationId",
+          "caseId",
+          "channel",
+          "direction",
+          "contactId",
+          "purpose",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "Communication"
+      },
+      "ContactPartyActionData": {
+        "properties": {
+          "contactId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Contactid"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "email"
+            ],
+            "title": "Channel"
+          },
+          "purpose": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Purpose"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "contactId",
+          "channel",
+          "purpose",
+          "message"
+        ],
+        "title": "ContactPartyActionData"
+      },
+      "ContactPartyActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "contact_party",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/ContactPartyActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type",
+          "data"
+        ],
+        "title": "ContactPartyActionRequest"
+      },
+      "CreateGuestCaseRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "issueType": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Issuetype"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "issueType",
+          "text"
+        ],
+        "title": "CreateGuestCaseRequest"
+      },
+      "EnrollRequest": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 12,
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "EnrollRequest"
+      },
+      "Evidence": {
+        "properties": {
+          "evidenceId": {
+            "type": "string",
+            "title": "Evidenceid"
+          },
+          "sourceType": {
+            "type": "string",
+            "title": "Sourcetype"
+          },
+          "sourceRecordId": {
+            "type": "string",
+            "title": "Sourcerecordid"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope"
+          },
+          "scopeId": {
+            "type": "string",
+            "title": "Scopeid"
+          },
+          "effectiveAt": {
+            "type": "string",
+            "title": "Effectiveat"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "staff"
+            ],
+            "title": "Visibility",
+            "default": "staff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "evidenceId",
+          "sourceType",
+          "sourceRecordId",
+          "scope",
+          "scopeId",
+          "effectiveAt",
+          "excerpt"
+        ],
+        "title": "Evidence"
+      },
+      "GuestCase": {
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "waiting",
+              "closed"
+            ],
+            "title": "Status"
+          },
+          "ownerTeam": {
+            "type": "string",
+            "title": "Ownerteam"
+          },
+          "nextUpdateAt": {
+            "type": "string",
+            "title": "Nextupdateat"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/GuestMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "caseId",
+          "status",
+          "ownerTeam",
+          "nextUpdateAt"
+        ],
+        "title": "GuestCase"
+      },
+      "GuestMessage": {
+        "properties": {
+          "messageId": {
+            "type": "string",
+            "title": "Messageid"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ],
+            "title": "Direction"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "occurredAt": {
+            "type": "string",
+            "title": "Occurredat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messageId",
+          "direction",
+          "text",
+          "occurredAt"
+        ],
+        "title": "GuestMessage"
+      },
+      "GuestTurnRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "text"
+        ],
+        "title": "GuestTurnRequest"
+      },
+      "GuestTurnResponse": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eventId",
+          "caseId"
+        ],
+        "title": "GuestTurnResponse"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "LegConsent": {
+        "properties": {
+          "transcription": {
+            "type": "boolean",
+            "title": "Transcription",
+            "default": false
+          },
+          "liveAssist": {
+            "type": "boolean",
+            "title": "Liveassist",
+            "default": false
+          },
+          "recordedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recordedat"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          }
+        },
+        "type": "object",
+        "title": "LegConsent"
+      },
+      "OpsCallListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpsCallOffer"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "OpsCallListResponse"
+      },
+      "OpsCallOffer": {
+        "properties": {
+          "callId": {
+            "type": "string",
+            "title": "Callid"
+          },
+          "caseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caseid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "intake",
+              "autonomous",
+              "handoff_pending",
+              "staff_assist",
+              "staff_only",
+              "ended"
+            ],
+            "title": "Mode"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "evidenceIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidenceids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "callId",
+          "version",
+          "mode",
+          "summary"
+        ],
+        "title": "OpsCallOffer"
+      },
+      "OpsCase": {
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "waiting",
+              "closed"
+            ],
+            "title": "Status"
+          },
+          "ownerTeam": {
+            "type": "string",
+            "title": "Ownerteam"
+          },
+          "nextUpdateAt": {
+            "type": "string",
+            "title": "Nextupdateat"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/GuestMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "reservationId": {
+            "type": "string",
+            "title": "Reservationid"
+          },
+          "unitId": {
+            "type": "string",
+            "title": "Unitid"
+          },
+          "playbookId": {
+            "type": "string",
+            "title": "Playbookid"
+          },
+          "replyOwner": {
+            "type": "string",
+            "enum": [
+              "assistant",
+              "staff"
+            ],
+            "title": "Replyowner"
+          },
+          "fixEvidenceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixevidenceid"
+          },
+          "closingCommunicationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closingcommunicationid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/AttemptSummary"
+            },
+            "type": "array",
+            "title": "Attempts"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "type": "array",
+            "title": "Evidence"
+          },
+          "workItems": {
+            "items": {
+              "$ref": "#/components/schemas/WorkItem"
+            },
+            "type": "array",
+            "title": "Workitems"
+          },
+          "communications": {
+            "items": {
+              "$ref": "#/components/schemas/Communication"
+            },
+            "type": "array",
+            "title": "Communications"
+          },
+          "activeCall": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latestSuggestion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Suggestion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "caseId",
+          "status",
+          "ownerTeam",
+          "nextUpdateAt",
+          "orgId",
+          "reservationId",
+          "unitId",
+          "playbookId",
+          "replyOwner",
+          "version"
+        ],
+        "title": "OpsCase"
+      },
+      "OpsCaseListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OpsCaseSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "OpsCaseListResponse"
+      },
+      "OpsCaseSummary": {
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "reservationId": {
+            "type": "string",
+            "title": "Reservationid"
+          },
+          "unitId": {
+            "type": "string",
+            "title": "Unitid"
+          },
+          "playbookId": {
+            "type": "string",
+            "title": "Playbookid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "waiting",
+              "closed"
+            ],
+            "title": "Status"
+          },
+          "replyOwner": {
+            "type": "string",
+            "enum": [
+              "assistant",
+              "staff"
+            ],
+            "title": "Replyowner"
+          },
+          "ownerTeam": {
+            "type": "string",
+            "title": "Ownerteam"
+          },
+          "nextUpdateAt": {
+            "type": "string",
+            "title": "Nextupdateat"
+          },
+          "overdue": {
+            "type": "boolean",
+            "title": "Overdue"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "caseId",
+          "reservationId",
+          "unitId",
+          "playbookId",
+          "status",
+          "replyOwner",
+          "ownerTeam",
+          "nextUpdateAt",
+          "overdue",
+          "version"
+        ],
+        "title": "OpsCaseSummary"
+      },
+      "PauseAssistRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion"
+        ],
+        "title": "PauseAssistRequest"
+      },
+      "PauseAssistResponse": {
+        "properties": {
+          "callId": {
+            "type": "string",
+            "title": "Callid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "intake",
+              "autonomous",
+              "handoff_pending",
+              "staff_assist",
+              "staff_only",
+              "ended"
+            ],
+            "title": "Mode"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "callId",
+          "mode",
+          "version"
+        ],
+        "title": "PauseAssistResponse"
+      },
+      "PhoneCodeRequest": {
+        "properties": {
+          "caseId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caseid"
+          }
+        },
+        "type": "object",
+        "title": "PhoneCodeRequest"
+      },
+      "PhoneCodeResponse": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "dialNumber": {
+            "type": "string",
+            "title": "Dialnumber"
+          },
+          "expiresAt": {
+            "type": "string",
+            "title": "Expiresat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "dialNumber",
+          "expiresAt"
+        ],
+        "title": "PhoneCodeResponse"
+      },
+      "RecordObservationActionData": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Kind"
+          },
+          "sourceRef": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Sourceref"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "sourceRef",
+          "summary"
+        ],
+        "title": "RecordObservationActionData"
+      },
+      "RecordObservationActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "record_observation",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RecordObservationActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type",
+          "data"
+        ],
+        "title": "RecordObservationActionRequest"
+      },
+      "RequestLookupActionData": {
+        "properties": {
+          "callId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Callid"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Question"
+          }
+        },
+        "type": "object",
+        "required": [
+          "callId",
+          "question"
+        ],
+        "title": "RequestLookupActionData"
+      },
+      "RequestLookupActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "request_lookup",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/RequestLookupActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type",
+          "data"
+        ],
+        "title": "RequestLookupActionRequest"
+      },
+      "SendUpdateActionData": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "enum": [
+              "web",
+              "email"
+            ],
+            "title": "Channel"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "text"
+        ],
+        "title": "SendUpdateActionData"
+      },
+      "SendUpdateActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "send_update",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/SendUpdateActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type",
+          "data"
+        ],
+        "title": "SendUpdateActionRequest"
+      },
+      "SessionIdentity": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "guest",
+              "staff"
+            ],
+            "title": "Role"
+          },
+          "orgId": {
+            "type": "string",
+            "title": "Orgid"
+          },
+          "reservationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reservationid"
+          },
+          "staffId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staffid"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "orgId"
+        ],
+        "title": "SessionIdentity"
+      },
+      "StaffActionResponse": {
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "title": "Eventid"
+          },
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "communicationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Communicationid"
+          },
+          "callId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Callid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eventId",
+          "caseId",
+          "version"
+        ],
+        "title": "StaffActionResponse"
+      },
+      "Suggestion": {
+        "properties": {
+          "suggestionId": {
+            "type": "string",
+            "title": "Suggestionid"
+          },
+          "caseId": {
+            "type": "string",
+            "title": "Caseid"
+          },
+          "callId": {
+            "type": "string",
+            "title": "Callid"
+          },
+          "basedOnSegmentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basedonsegmentid"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "suggestedReply": {
+            "type": "string",
+            "title": "Suggestedreply"
+          },
+          "nextAction": {
+            "type": "string",
+            "title": "Nextaction"
+          },
+          "evidenceIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidenceids"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "suggestionId",
+          "caseId",
+          "callId",
+          "summary",
+          "suggestedReply",
+          "nextAction",
+          "createdAt"
+        ],
+        "title": "Suggestion"
+      },
+      "TakeOverActionData": {
+        "properties": {},
+        "type": "object",
+        "title": "TakeOverActionData"
+      },
+      "TakeOverActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "take_over",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TakeOverActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type"
+        ],
+        "title": "TakeOverActionRequest"
+      },
+      "UpdateWorkActionData": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Workid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "waiting",
+              "done"
+            ],
+            "title": "Status"
+          },
+          "ownerTeam": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Ownerteam"
+          },
+          "dueAt": {
+            "type": "string",
+            "title": "Dueat"
+          },
+          "evidenceIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Evidenceids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "status",
+          "ownerTeam",
+          "dueAt"
+        ],
+        "title": "UpdateWorkActionData"
+      },
+      "UpdateWorkActionRequest": {
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Requestid"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expectedversion"
+          },
+          "type": {
+            "type": "string",
+            "const": "update_work",
+            "title": "Type"
+          },
+          "data": {
+            "$ref": "#/components/schemas/UpdateWorkActionData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "requestId",
+          "expectedVersion",
+          "type",
+          "data"
+        ],
+        "title": "UpdateWorkActionRequest"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WorkItem": {
+        "properties": {
+          "workId": {
+            "type": "string",
+            "title": "Workid"
+          },
+          "incidentId": {
+            "type": "string",
+            "title": "Incidentid"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "reservation",
+              "unit",
+              "building"
+            ],
+            "title": "Scope"
+          },
+          "scopeId": {
+            "type": "string",
+            "title": "Scopeid"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "ownerTeam": {
+            "type": "string",
+            "title": "Ownerteam"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "waiting",
+              "done"
+            ],
+            "title": "Status"
+          },
+          "dueAt": {
+            "type": "string",
+            "title": "Dueat"
+          },
+          "blocking": {
+            "type": "boolean",
+            "title": "Blocking",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "workId",
+          "incidentId",
+          "scope",
+          "scopeId",
+          "kind",
+          "ownerTeam",
+          "status",
+          "dueAt"
+        ],
+        "title": "WorkItem"
+      }
+    }
+  }
+}

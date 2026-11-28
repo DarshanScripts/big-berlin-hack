@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "callId": "call-001",
+      "caseId": "cas_s09demo0001",
+      "version": 7,
+      "mode": "handoff_pending",
+      "summary": "Verified stay Kanalblick Work and Stay. Internet down since 08:30; guest already rebooted FRITZ!Box 5590 Fiber; requests human assistance.",
+      "evidenceIds": [
+        "evd_equip0001",
+        "evd_repair0001"
+      ]
+    },
+    {
+      "callId": "call-002",
+      "caseId": null,
+      "version": 1,
+      "mode": "handoff_pending",
+      "summary": "Unverified inbound caller requesting staff assistance. Verify reservation before sharing details.",
+      "evidenceIds": []
+    }
+  ],
+  "nextCursor": null
+}
