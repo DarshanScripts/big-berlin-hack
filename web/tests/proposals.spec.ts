@@ -7,8 +7,7 @@ test('AI suggested actions approve, edit, dismiss and live update highlights on 
 	page.on('pageerror', error => errors.push(error.message))
 
 	await page.goto('/')
-	await page.getByRole('link', { name: 'Report an issue' }).click()
-	await page.getByLabel('Issue type').selectOption('internet')
+	await page.getByRole('radio', { name: /Internet and Wi-Fi/ }).check({ force: true })
 	await page.getByLabel('What happened?').fill('Wi-Fi keeps cutting out on our FRITZ!Box router before an evening presentation.')
 	await page.getByRole('button', { name: 'Send report' }).click()
 	await expect(page.getByText(/FRITZ!Box 5590 Fiber/)).toBeVisible()
