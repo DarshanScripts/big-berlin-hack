@@ -4,7 +4,7 @@ The case service owns enrollment, case state, evidence, work, communications and
 
 ## Local run
 
-The local launcher uses `http://127.0.0.1:5173` as the browser origin. Set `APP_ORIGIN` in the shell when starting behind a different origin. See `.env.example` for provider settings. Use separate credentials and a separate database for deployment. From the repository root:
+The local launcher uses `http://127.0.0.1:5173` as the browser origin. Set `APP_ORIGIN` in the shell when starting behind a different origin. See the [root environment template](../.env.example) for provider settings. Use separate credentials and a separate database for deployment. From the repository root:
 
 ```sh
 mkdir -p var

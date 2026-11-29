@@ -185,7 +185,7 @@ The caller requests a human or the playbook triggers a transfer. The employee ac
 
 ## UI and build checkpoints
 
-Use the reservation mock as the design reference for a light layout, green accent, rounded cards, and concise labels. The guest page shows **Report an issue**, **Call support**, status, replies, and next update. The operator sees pending transfers and overdue cases, then a case view with the conversation beside the live transcript, citations, suggested actions, and work list. Test phone-size guest screens, keyboard access, and desktop operator screens. [Local UI reference](arbio_mock_ui.html)
+Use a light layout, green accent, rounded cards, and concise labels. The guest page shows **Report an issue**, **Call support**, status, replies, and next update. The operator sees pending transfers and overdue cases, then a case view with the conversation beside the live transcript, citations, suggested actions, and work list. Test phone-size guest screens, keyboard access, and desktop operator screens.
 
 | Checkpoint | Owner and dependency | Pass condition |
 | --- | --- | --- |

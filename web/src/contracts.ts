@@ -97,7 +97,6 @@ export const opsMetrics = z.object({
 	consentRecordsCount: z.number().int().optional().default(0),
 	outreachAuditCount: z.number().int().optional().default(0),
 })
-export type OpsMetrics = z.infer<typeof opsMetrics>
 
 const envelope = z.object({ eventId: z.string().nullish(), caseId: z.string(), occurredAt: stamp })
 export const staffEvent = z.discriminatedUnion('type', [
@@ -133,7 +132,7 @@ export const proposedActionType = z.enum([
 	'record_observation',
 	'schedule_followup',
 ])
-export const verifiedContactSummary = z.object({
+const verifiedContactSummary = z.object({
 	contactId: z.string(),
 	channels: z.array(z.enum(['email', 'phone'])),
 })
@@ -156,6 +155,5 @@ export const caseProposalsResponse = z.object({
 	proposals: z.array(proposedStaffAction),
 })
 export type ProposedActionType = z.infer<typeof proposedActionType>
-export type VerifiedContactSummary = z.infer<typeof verifiedContactSummary>
 export type ProposedStaffAction = z.infer<typeof proposedStaffAction>
 export type CaseProposalsResponse = z.infer<typeof caseProposalsResponse>
