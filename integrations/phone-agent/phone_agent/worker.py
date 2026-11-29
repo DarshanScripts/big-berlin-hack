@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
+from google.genai import types as genai_types
 from livekit import rtc
 from livekit.agents import (
     Agent,
@@ -26,7 +27,7 @@ from livekit.agents import (
     room_io,
     stt,
 )
-from livekit.plugins import gradium, openai, silero
+from livekit.plugins import google, gradium, openai, silero
 
 from .arbio_client import (
     ArbioCaseClient,
@@ -44,10 +45,11 @@ ARBIO_INBOUND_INSTRUCTIONS = (
     "You are Arbio's AI phone support assistant helping guests with their apartment stay. "
     "Speak in concise, natural, friendly plain spoken language without markdown, bullets, or symbols. "
     "Keep answers to 1 to 3 short spoken sentences and leave room for follow-up questions. "
+    "Always call lookup_stay_and_knowledge as soon as the guest describes an apartment issue or asks a factual question so the case is logged and verified stay, equipment, repair, and knowledge records are retrieved. "
     "Ground every factual statement strictly in the verified Arbio stay, equipment, repair, and knowledge records supplied in context or returned by lookup_stay_and_knowledge. "
     "Always prefer current equipment and confirmed repair records over older knowledge notes. "
     "Never repeat a troubleshooting step the guest already tried. "
-    "Never promise refunds, compensation, hotel relocation, or apartment entry approval; use transfer_to_human when the caller requests a human or any of those decisions. "
+    "Never promise refunds, compensation, hotel relocation, or apartment entry approval; immediately call transfer_to_human when the caller requests a human or any of those decisions. "
     "If you are unsure or lack verified evidence, say so honestly and offer to connect a team member."
 )
 
@@ -546,9 +548,16 @@ class ArbioCallCoordinator:
 
 
 class ArbioVoiceAgent(Agent):
-    def __init__(self, *, coordinator: ArbioCallCoordinator, instructions: str) -> None:
+    def __init__(
+        self,
+        *,
+        coordinator: ArbioCallCoordinator,
+        instructions: str,
+        live_voice: bool = False,
+    ) -> None:
         super().__init__(instructions=instructions)
         self.coordinator = coordinator
+        self.live_voice = live_voice
 
     @function_tool()
     async def lookup_stay_and_knowledge(self, question: str) -> str:
@@ -589,6 +598,8 @@ class ArbioVoiceAgent(Agent):
         turn_ctx: llm.ChatContext,
         new_message: llm.ChatMessage,
     ) -> None:
+        if self.live_voice:
+            return
         user_text = (new_message.text_content or "").strip()
         if not user_text:
             raise StopResponse()
@@ -714,6 +725,46 @@ def _parse_job_metadata(raw: str) -> dict[str, Any] | None:
         return None
 
 
+def uses_gemini_live(model_name: str) -> bool:
+    return "live" in (model_name or "").strip().lower()
+
+
+def build_agent_session(settings: AgentSettings, *, vad: Any) -> tuple[AgentSession, bool]:
+    gradium_key = settings.gradium_api_key.get_secret_value()
+    google_key = settings.google_api_key.get_secret_value()
+    voice_model = (settings.gemini_voice_model or settings.gemini_model or "").strip()
+    if uses_gemini_live(voice_model):
+        session = AgentSession(
+            llm=google.realtime.RealtimeModel(
+                model=voice_model,
+                api_key=google_key,
+                api_version="v1beta",
+                voice=settings.gemini_voice_name or "Puck",
+                input_audio_transcription=genai_types.AudioTranscriptionConfig(),
+                output_audio_transcription=genai_types.AudioTranscriptionConfig(),
+            )
+        )
+        return session, True
+    raw_effort = (settings.gemini_thinking_level or "none").strip().lower()
+    effort = raw_effort if raw_effort in {"none", "minimal", "low", "medium", "high"} else "none"
+    session = AgentSession(
+        vad=vad,
+        stt=gradium.STT(api_key=gradium_key, language=settings.gradium_language),
+        llm=openai.LLM(
+            model=voice_model or settings.gemini_model,
+            api_key=google_key,
+            base_url=GEMINI_COMPATIBILITY_URL,
+            reasoning_effort=effort,
+            _strict_tool_schema=False,
+        ),
+        tts=gradium.TTS(
+            api_key=gradium_key,
+            **({"voice_id": settings.gradium_voice_id} if settings.gradium_voice_id else {}),
+        ),
+    )
+    return session, False
+
+
 async def entrypoint(ctx: JobContext) -> None:
     settings = AgentSettings()
     await ctx.connect()
@@ -730,25 +781,24 @@ async def entrypoint(ctx: JobContext) -> None:
             caller = await ctx.wait_for_participant(kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP)
 
     gradium_key = settings.gradium_api_key.get_secret_value()
-    raw_effort = (settings.gemini_thinking_level or "none").strip().lower()
-    effort = raw_effort if raw_effort in {"none", "minimal", "low", "medium", "high"} else "none"
-    session = AgentSession(
-        vad=ctx.proc.userdata["vad"],
-        stt=gradium.STT(api_key=gradium_key, language=settings.gradium_language),
-        llm=openai.LLM(
-            model=settings.gemini_model,
-            api_key=settings.google_api_key.get_secret_value(),
-            base_url=GEMINI_COMPATIBILITY_URL,
-            reasoning_effort=effort,
-            _strict_tool_schema=False,
-        ),
-        tts=gradium.TTS(
-            api_key=gradium_key,
-            **({"voice_id": settings.gradium_voice_id} if settings.gradium_voice_id else {}),
-        ),
-    )
-
     if is_staff_web:
+        raw_effort = (settings.gemini_thinking_level or "none").strip().lower()
+        effort = raw_effort if raw_effort in {"none", "minimal", "low", "medium", "high"} else "none"
+        session = AgentSession(
+            vad=ctx.proc.userdata["vad"],
+            stt=gradium.STT(api_key=gradium_key, language=settings.gradium_language),
+            llm=openai.LLM(
+                model=settings.gemini_model,
+                api_key=settings.google_api_key.get_secret_value(),
+                base_url=GEMINI_COMPATIBILITY_URL,
+                reasoning_effort=effort,
+                _strict_tool_schema=False,
+            ),
+            tts=gradium.TTS(
+                api_key=gradium_key,
+                **({"voice_id": settings.gradium_voice_id} if settings.gradium_voice_id else {}),
+            ),
+        )
         client = ArbioCaseClient(
             base_url=settings.api_internal_url,
             voice_token=settings.voice_service_token.get_secret_value(),
@@ -762,6 +812,14 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         return
 
+    session, is_live_voice = build_agent_session(settings, vad=ctx.proc.userdata["vad"])
+    log.info(
+        "LiveKit phone session initialized room=%s live_voice=%s model=%s",
+        ctx.room.name,
+        is_live_voice,
+        settings.gemini_voice_model if is_live_voice else settings.gemini_model,
+    )
+
     if ctx.job.metadata == CALLBACK_METADATA:
         agent = Agent(instructions=REHEARSAL_INSTRUCTIONS)
         await session.start(
@@ -769,16 +827,21 @@ async def entrypoint(ctx: JobContext) -> None:
             room=ctx.room,
             room_options=room_io.RoomOptions(participant_identity=caller.identity),
         )
-        opening = agent.chat_ctx.copy()
-        opening.add_message(
-            role="user",
-            content="I requested an interactive callback. Start by sharing a random fact.",
-        )
-        session.generate_reply(
-            chat_ctx=opening,
-            instructions="Introduce yourself briefly, share one surprising, accurate fact, and invite a follow-up.",
-            tool_choice="none",
-        )
+        if is_live_voice:
+            session.generate_reply(
+                instructions="Introduce yourself briefly, share one surprising, accurate fact, and invite a follow-up.",
+            )
+        else:
+            opening = agent.chat_ctx.copy()
+            opening.add_message(
+                role="user",
+                content="I requested an interactive callback. Start by sharing a random fact.",
+            )
+            session.generate_reply(
+                chat_ctx=opening,
+                instructions="Introduce yourself briefly, share one surprising, accurate fact, and invite a follow-up.",
+                tool_choice="none",
+            )
         return
 
     arbio = ArbioCaseClient(
@@ -810,27 +873,33 @@ async def entrypoint(ctx: JobContext) -> None:
             else ARBIO_INBOUND_INSTRUCTIONS
         )
 
-    agent = ArbioVoiceAgent(coordinator=coordinator, instructions=instructions)
+    agent = ArbioVoiceAgent(coordinator=coordinator, instructions=instructions, live_voice=is_live_voice)
     end_event = asyncio.Event()
-    staff_stt_tasks: list[asyncio.Task[Any]] = []
+    track_stt_tasks: list[asyncio.Task[Any]] = []
     pending_staff_tracks: list[rtc.Track] = []
+    caller_audio_tracks: list[rtc.Track] = []
     started_track_sids: set[str] = set()
 
-    def stop_staff_stt() -> None:
-        for task in list(staff_stt_tasks):
+    for pub in caller.track_publications.values():
+        pub_track = getattr(pub, "track", None)
+        if pub_track is not None and getattr(pub_track, "kind", None) == rtc.TrackKind.KIND_AUDIO:
+            caller_audio_tracks.append(pub_track)
+
+    def stop_track_stt() -> None:
+        for task in list(track_stt_tasks):
             if not task.done():
                 task.cancel()
-        staff_stt_tasks.clear()
+        track_stt_tasks.clear()
 
-    def start_staff_track_stt(track: rtc.Track) -> None:
-        sid = str(getattr(track, "sid", "") or id(track))
+    def start_track_stt(track: rtc.Track, *, speaker: str) -> None:
+        sid = f"{speaker}:{getattr(track, 'sid', '') or id(track)}"
         if coordinator.state.mode != "staff_assist" or sid in started_track_sids:
             return
         started_track_sids.add(sid)
 
-        async def _run_staff_stt() -> None:
-            staff_stt = gradium.STT(api_key=gradium_key, language=settings.gradium_language)
-            stt_stream = staff_stt.stream()
+        async def _run_track_stt() -> None:
+            speaker_stt = gradium.STT(api_key=gradium_key, language=settings.gradium_language)
+            stt_stream = speaker_stt.stream()
             audio_stream = rtc.AudioStream(track, sample_rate=24000, num_channels=1)
 
             async def _push_frames() -> None:
@@ -850,23 +919,23 @@ async def entrypoint(ctx: JobContext) -> None:
                     if not text:
                         continue
                     if ev.type == stt.SpeechEventType.INTERIM_TRANSCRIPT:
-                        await coordinator.handle_caller_transcript(text, is_final=False, speaker="staff")
+                        await coordinator.handle_caller_transcript(text, is_final=False, speaker=speaker)
                     elif ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT:
-                        await coordinator.handle_caller_transcript(text, is_final=True, speaker="staff")
+                        await coordinator.handle_caller_transcript(text, is_final=True, speaker=speaker)
 
             try:
                 await asyncio.gather(_push_frames(), _read_events())
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                log.warning("Staff STT stream stopped call=%s err=%s", coordinator.state.call_id, exc)
+                log.warning("Track STT stream stopped call=%s speaker=%s err=%s", coordinator.state.call_id, speaker, exc)
             finally:
                 with suppress(Exception):
                     await stt_stream.aclose()
                 with suppress(Exception):
                     await audio_stream.aclose()
 
-        staff_stt_tasks.append(asyncio.create_task(_run_staff_stt()))
+        track_stt_tasks.append(asyncio.create_task(_run_track_stt()))
 
     async def cutover_to_staff(allow_live: bool | None = None) -> None:
         if coordinator.state.staff_joined:
@@ -875,33 +944,65 @@ async def entrypoint(ctx: JobContext) -> None:
             await session.interrupt()
         with suppress(Exception):
             session.output.set_audio_enabled(False)
+        if is_live_voice:
+            with suppress(Exception):
+                session.input.set_audio_enabled(False)
         mode = await coordinator.on_staff_joined(allow_live_assist=allow_live)
         if mode == "staff_only":
-            stop_staff_stt()
+            stop_track_stt()
             with suppress(Exception):
                 session.input.set_audio_enabled(False)
         else:
+            if is_live_voice:
+                for ctrack in list(caller_audio_tracks):
+                    start_track_stt(ctrack, speaker="caller")
             for track in list(pending_staff_tracks):
-                start_staff_track_stt(track)
+                start_track_stt(track, speaker="staff")
             pending_staff_tracks.clear()
-        log.info("LiveKit call cutover call=%s mode=%s", coordinator.state.call_id, mode)
+        log.info("LiveKit call cutover call=%s mode=%s live_voice=%s", coordinator.state.call_id, mode, is_live_voice)
+
+    async def _handle_live_user_final(transcript: str) -> None:
+        directive = await coordinator.handle_caller_transcript(transcript, is_final=True)
+        action = directive.get("action")
+        if action == "decline_transcription":
+            with suppress(Exception):
+                session.input.set_audio_enabled(False)
+            with suppress(Exception):
+                await session.interrupt()
+            session.generate_reply(
+                instructions="Say briefly: Transcription is disabled. Connecting you directly to a team member.",
+            )
+        elif action == "handoff":
+            with suppress(Exception):
+                await session.interrupt()
+            session.generate_reply(
+                instructions="Say briefly: I am connecting you with a team member right now. Please stay on the line.",
+            )
 
     @session.on("conversation_item_added")
     def _on_item(ev: Any) -> None:
         item = getattr(ev, "item", None)
-        if item is not None and getattr(item, "role", None) == "assistant":
-            text = (getattr(item, "text_content", "") or "").strip()
-            if text and text != opening_text:
-                asyncio.create_task(coordinator.handle_assistant_reply(text))
+        if item is None:
+            return
+        role = getattr(item, "role", None)
+        text = (getattr(item, "text_content", "") or "").strip()
+        if role == "assistant" and text and text != opening_text:
+            asyncio.create_task(coordinator.handle_assistant_reply(text))
 
     @session.on("user_input_transcribed")
     def _on_transcribed(ev: Any) -> None:
-        if coordinator.state.mode == "staff_assist" and not getattr(ev, "is_final", False):
-            transcript = str(getattr(ev, "transcript", "") or "").strip()
-            if transcript:
-                asyncio.create_task(
-                    coordinator.handle_caller_transcript(transcript, is_final=False)
-                )
+        transcript = str(getattr(ev, "transcript", "") or "").strip()
+        if not transcript:
+            return
+        is_final = bool(getattr(ev, "is_final", False))
+        if is_live_voice:
+            if is_final and coordinator.state.mode in ("autonomous", "unverified", "outbound_case"):
+                asyncio.create_task(_handle_live_user_final(transcript))
+            return
+        if coordinator.state.mode == "staff_assist" and not is_final:
+            asyncio.create_task(
+                coordinator.handle_caller_transcript(transcript, is_final=False)
+            )
 
     @ctx.room.on("participant_connected")
     def _on_participant_connected(participant: rtc.RemoteParticipant) -> None:
@@ -914,17 +1015,20 @@ async def entrypoint(ctx: JobContext) -> None:
         _publication: rtc.RemoteTrackPublication,
         participant: rtc.RemoteParticipant,
     ) -> None:
-        if (
-            participant.identity != caller.identity
-            and participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
-            and track.kind == rtc.TrackKind.KIND_AUDIO
-        ):
-            if coordinator.state.mode == "staff_assist":
-                start_staff_track_stt(track)
-            else:
-                pending_staff_tracks.append(track)
-                if not coordinator.state.staff_joined:
-                    asyncio.create_task(cutover_to_staff())
+        if track.kind != rtc.TrackKind.KIND_AUDIO or participant.kind != rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
+            return
+        if participant.identity == caller.identity:
+            if track not in caller_audio_tracks:
+                caller_audio_tracks.append(track)
+            if is_live_voice and coordinator.state.mode == "staff_assist":
+                start_track_stt(track, speaker="caller")
+            return
+        if coordinator.state.mode == "staff_assist":
+            start_track_stt(track, speaker="staff")
+        else:
+            pending_staff_tracks.append(track)
+            if not coordinator.state.staff_joined:
+                asyncio.create_task(cutover_to_staff())
 
     @ctx.room.on("participant_disconnected")
     def _on_participant_disconnected(participant: rtc.RemoteParticipant) -> None:
@@ -946,7 +1050,7 @@ async def entrypoint(ctx: JobContext) -> None:
             coordinator.state.allow_live_assist = bool(msg.get("allowLiveAssist", False))
         elif kind == "pause_assist":
             coordinator.on_pause_assist()
-            stop_staff_stt()
+            stop_track_stt()
             with suppress(Exception):
                 session.input.set_audio_enabled(False)
 
@@ -960,7 +1064,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 continue
             if remote.get("mode") == "staff_only" and coordinator.state.mode == "staff_assist":
                 coordinator.on_pause_assist()
-                stop_staff_stt()
+                stop_track_stt()
                 with suppress(Exception):
                     session.input.set_audio_enabled(False)
             elif remote.get("allowLiveAssist") != coordinator.state.allow_live_assist:
@@ -976,10 +1080,16 @@ async def entrypoint(ctx: JobContext) -> None:
     )
     poll_task = asyncio.create_task(poll_control_state())
     try:
-        session.say(opening_text, allow_interruptions=True)
+        if is_live_voice:
+            session.generate_reply(
+                instructions=f"Speak this greeting concisely and naturally: {opening_text}",
+                allow_interruptions=True,
+            )
+        else:
+            session.say(opening_text, allow_interruptions=True)
         await end_event.wait()
     finally:
-        stop_staff_stt()
+        stop_track_stt()
         poll_task.cancel()
         with suppress(asyncio.CancelledError, Exception):
             await poll_task

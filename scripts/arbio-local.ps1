@@ -133,8 +133,8 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
         $Browsers[0]
     }
 
-    $StaffUrl = "$WebUrl/ops"
-    $GuestUrl = "$WebUrl/"
+    $StaffUrl = "$WebUrl/map"
+    $GuestUrl = "$WebUrl/help"
 
     if ($RunMode -eq "live") {
         try {
@@ -158,6 +158,7 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
 }
 
 if ($Operation -eq "stop") {
+    Stop-ServiceProc "staff-worker"
     Stop-ServiceProc "worker"
     Stop-ServiceProc "web"
     Stop-ServiceProc "api"
@@ -177,6 +178,7 @@ $PyExe = Join-Path $Root "server\.venv\Scripts\python.exe"
 $env:APP_ORIGIN = if ($env:APP_ORIGIN) { $env:APP_ORIGIN } else { $WebUrl }
 
 if ($Operation -eq "restart") {
+    Stop-ServiceProc "staff-worker"
     Stop-ServiceProc "worker"
     Stop-ServiceProc "web"
     Stop-ServiceProc "api"
@@ -195,7 +197,7 @@ if ($Operation -eq "restart") {
 if (-not (Test-PortFree 5173)) { Write-Error "Port 5173 is already in use."; exit 1 }
 if ($Mode -eq "live" -and -not (Test-PortFree 8000)) { Write-Error "Port 8000 is already in use."; exit 1 }
 
-if (-not (Test-Path (Join-Path $Root "web\node_modules\vite\bin\vite.js"))) {
+if (-not (Test-Path (Join-Path $Root "web\node_modules\vite\bin\vite.js")) -or -not (Test-Path (Join-Path $Root "web\node_modules\@assistant-ui\react\package.json"))) {
     npm --prefix (Join-Path $Root "web") ci
 }
 if ($Mode -eq "live") {
@@ -245,21 +247,29 @@ if ($Mode -eq "live") {
             Pop-Location
         }
         if (Test-Path $WorkerPy) {
-            $WOut = Join-Path $Runtime "worker.log"
-            $WErr = Join-Path $Runtime "worker.err.log"
-            $WProc = Start-Process -FilePath $WorkerPy -ArgumentList @("-m", "phone_agent.worker", "start", "--drain-timeout", "0") -WorkingDirectory $WorkerDir -RedirectStandardOutput $WOut -RedirectStandardError $WErr -WindowStyle Hidden -PassThru
-            Set-Content -Path (Join-Path $Runtime "worker.pid") -Value $WProc.Id
-            for ($w = 0; $w -lt 40; $w++) {
-                if ($WProc.HasExited) { break }
-                if ((Test-Path $WErr) -and (Select-String -Path $WErr -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
-                    Write-Output "Started LiveKit phone-agent worker (PID $($WProc.Id))."
-                    break
+            foreach ($WorkerSpec in @(
+                @{ Name = "worker"; StaffVoice = "0"; Label = "phone-agent worker" },
+                @{ Name = "staff-worker"; StaffVoice = "1"; Label = "staff voice worker" }
+            )) {
+                $WOut = Join-Path $Runtime "$($WorkerSpec.Name).log"
+                $WErr = Join-Path $Runtime "$($WorkerSpec.Name).err.log"
+                $PrevStaffVoice = $env:ARBIO_STAFF_VOICE_WORKER
+                $env:ARBIO_STAFF_VOICE_WORKER = $WorkerSpec.StaffVoice
+                $WProc = Start-Process -FilePath $WorkerPy -ArgumentList @("-m", "phone_agent.worker", "start", "--drain-timeout", "0") -WorkingDirectory $WorkerDir -RedirectStandardOutput $WOut -RedirectStandardError $WErr -WindowStyle Hidden -PassThru
+                if ($null -eq $PrevStaffVoice) { Remove-Item Env:ARBIO_STAFF_VOICE_WORKER -ErrorAction SilentlyContinue } else { $env:ARBIO_STAFF_VOICE_WORKER = $PrevStaffVoice }
+                Set-Content -Path (Join-Path $Runtime "$($WorkerSpec.Name).pid") -Value $WProc.Id
+                for ($w = 0; $w -lt 40; $w++) {
+                    if ($WProc.HasExited) { break }
+                    if ((Test-Path $WErr) -and (Select-String -Path $WErr -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
+                        Write-Output "Started LiveKit $($WorkerSpec.Label) (PID $($WProc.Id))."
+                        break
+                    }
+                    if ((Test-Path $WOut) -and (Select-String -Path $WOut -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
+                        Write-Output "Started LiveKit $($WorkerSpec.Label) (PID $($WProc.Id))."
+                        break
+                    }
+                    Start-Sleep -Milliseconds 250
                 }
-                if ((Test-Path $WOut) -and (Select-String -Path $WOut -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
-                    Write-Output "Started LiveKit phone-agent worker (PID $($WProc.Id))."
-                    break
-                }
-                Start-Sleep -Milliseconds 250
             }
         }
     }
@@ -269,6 +279,6 @@ if ($Mode -eq "live") {
 Start-ServiceProc "web" (Join-Path $Root "web") "node" $ViteArgs "$WebUrl/"
 
 Set-Content -Path $ModeFile -Value $Mode
-Write-Output "Running in $Mode mode. Guest: $WebUrl/   Staff: $WebUrl/ops"
+Write-Output "Running in $Mode mode. Home: $WebUrl/   Staff Map: $WebUrl/map   Guest: $WebUrl/help"
 Write-Output "Logs: $Runtime"
 Open-SessionBrowsers $Mode $PyExe

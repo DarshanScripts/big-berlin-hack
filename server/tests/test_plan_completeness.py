@@ -1,4 +1,5 @@
 import json
+import secrets
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -28,10 +29,10 @@ def _login(client: TestClient, role: str, reservation: str | None = None, phone:
 @pytest.fixture()
 def plan_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "database_path", tmp_path / "plan.sqlite3")
-    monkeypatch.setattr(settings, "voice_service_token", "plan-voice-token-secret")
+    monkeypatch.setattr(settings, "voice_service_token", f"plan-{secrets.token_hex(8)}")
     monkeypatch.setattr(settings, "enable_voice_worker", False)
     monkeypatch.setattr(settings, "enable_vonage_sip", False)
-    monkeypatch.setattr(settings, "resend_api_key", "re_test_plan")
+    monkeypatch.setattr(settings, "resend_api_key", f"mock-plan-{secrets.token_hex(4)}")
     monkeypatch.setattr(settings, "email_from", "ops@arbio.test")
     monkeypatch.setattr(settings, "google_api_key", "")
     monkeypatch.setattr(settings, "clickhouse_host", "")

@@ -111,6 +111,15 @@ app.state.voice_service = voice_service
 app.include_router(voice_service.build_router())
 
 
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
 @app.exception_handler(Problem)
 async def problem_handler(_request, problem):
     return JSONResponse({"error": {"code": problem.code, "message": problem.message}}, problem.status)

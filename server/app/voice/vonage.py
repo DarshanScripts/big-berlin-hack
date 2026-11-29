@@ -179,25 +179,6 @@ def ncco_connect_websocket(
     return actions
 
 
-def ncco_staff_accept_prompt(webhook_base: str, leg_token: str, brief: str) -> list[dict[str, Any]]:
-    base = webhook_base.rstrip("/")
-    safe_brief = brief[:280] if brief else "Verified guest waiting for handoff."
-    return [
-        {
-            "action": "talk",
-            "text": f"Arbio handoff brief. {safe_brief} Connecting you now, or press 2 to decline.",
-            "bargeIn": True,
-        },
-        {
-            "action": "input",
-            "type": ["dtmf"],
-            "dtmf": {"maxDigits": 1, "timeOut": 3},
-            "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=staff_accept"],
-            "eventMethod": "POST",
-        },
-    ]
-
-
 def ncco_outbound_disclosure(webhook_base: str, leg_token: str, purpose: str) -> list[dict[str, Any]]:
     base = webhook_base.rstrip("/")
     return [
@@ -230,6 +211,21 @@ class VonageVoiceClient:
         leg_token: str,
         ncco: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        return await self._dial(to_number=to_number, leg_token=leg_token, answer={"ncco": ncco})
+
+    async def dial_staff(self, *, to_number: str, leg_token: str) -> dict[str, Any]:
+        base = settings.public_webhook_base_url.rstrip("/")
+        return await self._dial(
+            to_number=to_number,
+            leg_token=leg_token,
+            answer={
+                "answer_url": [f"{base}/webhooks/vonage/staff-answer/{leg_token}"],
+                "answer_method": "POST",
+                "machine_detection": "hangup",
+            },
+        )
+
+    async def _dial(self, *, to_number: str, leg_token: str, answer: dict[str, Any]) -> dict[str, Any]:
         if not settings.vonage_application_id or not settings.vonage_private_key_path or not settings.vonage_voice_number:
             return {
                 "providerId": f"von_sim_{secrets.token_hex(6)}",
@@ -241,7 +237,7 @@ class VonageVoiceClient:
         payload = {
             "to": [{"type": "phone", "number": to_number.lstrip("+")}],
             "from": {"type": "phone", "number": settings.vonage_voice_number.lstrip("+")},
-            "ncco": ncco,
+            **answer,
             "event_url": [f"{base}/webhooks/vonage/events/{leg_token}"],
             "event_method": "POST",
         }
