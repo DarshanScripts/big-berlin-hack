@@ -255,8 +255,10 @@ class LiveKitSipBridge:
             )
             resp.raise_for_status()
             data = resp.json()
+            provider_id = data.get("uuid") or data.get("conversation_uuid")
+            log.info("Vonage SIP call placed status=%s uuid=%s sip=%s", data.get("status"), provider_id, sip_uri)
             return {
-                "providerId": data.get("uuid") or data.get("conversation_uuid"),
+                "providerId": provider_id,
                 "status": "ringing",
             }
         except httpx.TimeoutException:

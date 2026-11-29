@@ -23,6 +23,7 @@ from livekit.agents import (
     function_tool,
     llm,
     room_io,
+    stt,
 )
 from livekit.plugins import gradium, openai, silero
 
@@ -701,6 +702,61 @@ async def entrypoint(ctx: JobContext) -> None:
 
     agent = ArbioVoiceAgent(coordinator=coordinator, instructions=instructions)
     end_event = asyncio.Event()
+    staff_stt_tasks: list[asyncio.Task[Any]] = []
+    pending_staff_tracks: list[rtc.Track] = []
+    started_track_sids: set[str] = set()
+
+    def stop_staff_stt() -> None:
+        for task in list(staff_stt_tasks):
+            if not task.done():
+                task.cancel()
+        staff_stt_tasks.clear()
+
+    def start_staff_track_stt(track: rtc.Track) -> None:
+        sid = str(getattr(track, "sid", "") or id(track))
+        if coordinator.state.mode != "staff_assist" or sid in started_track_sids:
+            return
+        started_track_sids.add(sid)
+
+        async def _run_staff_stt() -> None:
+            staff_stt = gradium.STT(api_key=gradium_key, language=settings.gradium_language)
+            stt_stream = staff_stt.stream()
+            audio_stream = rtc.AudioStream(track, sample_rate=24000, num_channels=1)
+
+            async def _push_frames() -> None:
+                async for event in audio_stream:
+                    if coordinator.state.mode != "staff_assist":
+                        break
+                    stt_stream.push_frame(event.frame)
+                stt_stream.end_input()
+
+            async def _read_events() -> None:
+                async for ev in stt_stream:
+                    if coordinator.state.mode != "staff_assist":
+                        break
+                    if not ev.alternatives:
+                        continue
+                    text = (ev.alternatives[0].text or "").strip()
+                    if not text:
+                        continue
+                    if ev.type == stt.SpeechEventType.INTERIM_TRANSCRIPT:
+                        await coordinator.handle_caller_transcript(text, is_final=False, speaker="staff")
+                    elif ev.type == stt.SpeechEventType.FINAL_TRANSCRIPT:
+                        await coordinator.handle_caller_transcript(text, is_final=True, speaker="staff")
+
+            try:
+                await asyncio.gather(_push_frames(), _read_events())
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log.warning("Staff STT stream stopped call=%s err=%s", coordinator.state.call_id, exc)
+            finally:
+                with suppress(Exception):
+                    await stt_stream.aclose()
+                with suppress(Exception):
+                    await audio_stream.aclose()
+
+        staff_stt_tasks.append(asyncio.create_task(_run_staff_stt()))
 
     async def cutover_to_staff(allow_live: bool | None = None) -> None:
         if coordinator.state.staff_joined:
@@ -711,8 +767,13 @@ async def entrypoint(ctx: JobContext) -> None:
             session.output.set_audio_enabled(False)
         mode = await coordinator.on_staff_joined(allow_live_assist=allow_live)
         if mode == "staff_only":
+            stop_staff_stt()
             with suppress(Exception):
                 session.input.set_audio_enabled(False)
+        else:
+            for track in list(pending_staff_tracks):
+                start_staff_track_stt(track)
+            pending_staff_tracks.clear()
         log.info("LiveKit call cutover call=%s mode=%s", coordinator.state.call_id, mode)
 
     @session.on("conversation_item_added")
@@ -737,6 +798,24 @@ async def entrypoint(ctx: JobContext) -> None:
         if participant.identity != caller.identity and participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP:
             asyncio.create_task(cutover_to_staff())
 
+    @ctx.room.on("track_subscribed")
+    def _on_track_subscribed(
+        track: rtc.Track,
+        _publication: rtc.RemoteTrackPublication,
+        participant: rtc.RemoteParticipant,
+    ) -> None:
+        if (
+            participant.identity != caller.identity
+            and participant.kind == rtc.ParticipantKind.PARTICIPANT_KIND_SIP
+            and track.kind == rtc.TrackKind.KIND_AUDIO
+        ):
+            if coordinator.state.mode == "staff_assist":
+                start_staff_track_stt(track)
+            else:
+                pending_staff_tracks.append(track)
+                if not coordinator.state.staff_joined:
+                    asyncio.create_task(cutover_to_staff())
+
     @ctx.room.on("participant_disconnected")
     def _on_participant_disconnected(participant: rtc.RemoteParticipant) -> None:
         sip_left = [
@@ -757,6 +836,7 @@ async def entrypoint(ctx: JobContext) -> None:
             coordinator.state.allow_live_assist = bool(msg.get("allowLiveAssist", False))
         elif kind == "pause_assist":
             coordinator.on_pause_assist()
+            stop_staff_stt()
             with suppress(Exception):
                 session.input.set_audio_enabled(False)
 
@@ -770,6 +850,7 @@ async def entrypoint(ctx: JobContext) -> None:
                 continue
             if remote.get("mode") == "staff_only" and coordinator.state.mode == "staff_assist":
                 coordinator.on_pause_assist()
+                stop_staff_stt()
                 with suppress(Exception):
                     session.input.set_audio_enabled(False)
             elif remote.get("allowLiveAssist") != coordinator.state.allow_live_assist:
@@ -788,12 +869,15 @@ async def entrypoint(ctx: JobContext) -> None:
         session.say(opening_text, allow_interruptions=True)
         await end_event.wait()
     finally:
+        stop_staff_stt()
         poll_task.cancel()
         with suppress(asyncio.CancelledError, Exception):
             await poll_task
         await coordinator.on_call_ended()
         with suppress(Exception):
             await session.aclose()
+        with suppress(Exception):
+            await arbio.aclose()
 
 
 if __name__ == "__main__":

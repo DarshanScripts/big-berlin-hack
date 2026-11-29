@@ -90,6 +90,7 @@ class ArbioCaseClient:
         self.base_url = base_url.rstrip("/")
         self.voice_token = voice_token
         self._external_client = http_client
+        self._owned_client: httpx.AsyncClient | None = None
 
     @property
     def is_configured(self) -> bool:
@@ -98,15 +99,21 @@ class ArbioCaseClient:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.voice_token}"}
 
+    async def aclose(self) -> None:
+        if self._owned_client is not None:
+            await self._owned_client.aclose()
+            self._owned_client = None
+
     async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         if self._external_client is not None:
             return await self._external_client.request(
                 method, f"{self.base_url}{path}", headers=self._headers(), **kwargs
             )
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            return await client.request(
-                method, f"{self.base_url}{path}", headers=self._headers(), **kwargs
-            )
+        if self._owned_client is None or self._owned_client.is_closed:
+            self._owned_client = httpx.AsyncClient(timeout=15.0)
+        return await self._owned_client.request(
+            method, f"{self.base_url}{path}", headers=self._headers(), **kwargs
+        )
 
     async def resolve_caller(self, caller_phone: str) -> dict[str, Any]:
         if not self.is_configured:

@@ -25,7 +25,7 @@ export function CallControls({ call, refresh, onResult }: {
 	refresh: () => Promise<unknown>
 	onResult: (call: CallState) => void
 }) {
-	const [allowLiveAssist, setAllowLiveAssist] = useState(false)
+	const [allowLiveAssist, setAllowLiveAssist] = useState(import.meta.env.MODE !== 'fixtures')
 	const [busy, setBusy] = useState(false)
 	const [needsRefresh, setNeedsRefresh] = useState(false)
 	const [error, setError] = useState('')

@@ -205,9 +205,16 @@ def test_scenario4_layer2_handoff_staff_takeover_live_assist_pause_and_cleanup()
         coord.handle_caller_transcript("Which boiler repair happened earlier?", is_final=True)
     )
     assert mid["action"] == "stop"
-    assert any(ev["event_type"] == "transcript.segment" for ev in client.events)
+    assert any(ev["event_type"] == "transcript.segment" and ev["data"]["speaker"] == "caller" for ev in client.events)
     assert len(client.suggestions) == 1
     assert "boiler repair" in client.suggestions[0]["question"]
+
+    staff_mid = asyncio.run(
+        coord.handle_caller_transcript("Let me check the heater model for you.", is_final=True, speaker="staff")
+    )
+    assert staff_mid["action"] == "stop"
+    assert any(ev["event_type"] == "transcript.segment" and ev["data"]["speaker"] == "staff" for ev in client.events)
+    assert len(client.suggestions) == 2
 
     asyncio.run(coord.handle_assistant_reply("Should never be persisted during staff_assist"))
     assert len(client.replies) == 0
@@ -215,7 +222,7 @@ def test_scenario4_layer2_handoff_staff_takeover_live_assist_pause_and_cleanup()
     coord.on_pause_assist()
     paused = asyncio.run(coord.handle_caller_transcript("Private conversation after pause", is_final=True))
     assert paused["action"] == "stop"
-    assert len(client.suggestions) == 1
+    assert len(client.suggestions) == 2
 
     asyncio.run(coord.on_call_ended())
     assert coord.state.mode == "ended"
