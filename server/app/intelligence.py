@@ -255,9 +255,22 @@ def answer_employee_rag(
 
             client = get_genai_client()
             if client is not None:
+                q_terms = {w for w in re.findall(r"[a-z0-9.\-]{3,}", question.lower()) if w not in STOP_WORDS}
+                type_rank = {
+                    "conflict": 0, "gmail": 0, "smart_lock": 1, "repair": 1, "unit_notes": 1,
+                    "technician_finding": 0, "guest_confirmation": 1, "auto_text_notification": 1,
+                    "clickhouse": 1, "equipment": 2, "people": 2, "message": 2,
+                }
+                prioritized_citations = sorted(
+                    all_citations,
+                    key=lambda c: (
+                        -sum(1 for t in q_terms if t in (c["label"] + " " + c["excerpt"]).lower()),
+                        type_rank.get(c["sourceType"], 3),
+                    ),
+                )
                 compact_citations = [
-                    {"id": c["id"], "label": c["label"], "excerpt": c["excerpt"][:190]}
-                    for c in all_citations[:10]
+                    {"id": c["id"], "label": c["label"], "excerpt": c["excerpt"][:220]}
+                    for c in prioritized_citations[:12]
                 ]
                 prompt = json.dumps({
                     "instructions": (

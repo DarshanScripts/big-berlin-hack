@@ -145,6 +145,12 @@ CREATE TABLE IF NOT EXISTS unlinked_calls (
 CREATE TABLE IF NOT EXISTS intel_cache (
     cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS knowledge_vectors (
+    org TEXT NOT NULL, revision TEXT NOT NULL, source_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL, effective_at TEXT NOT NULL, model TEXT NOT NULL,
+    dimensions INTEGER NOT NULL, excerpt TEXT NOT NULL, embedding TEXT NOT NULL,
+    PRIMARY KEY (org, revision, source_id, scope_id, model)
+);
 """
 
 

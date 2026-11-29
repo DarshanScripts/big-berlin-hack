@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import threading
 import time
 from collections import OrderedDict
 from datetime import UTC, datetime
@@ -9,7 +10,7 @@ from threading import Lock
 import clickhouse_connect
 import httpx
 
-from .store import settings
+from .store import settings, transaction
 
 _http_lock = Lock()
 _http_client: httpx.Client | None = None
@@ -22,6 +23,7 @@ _ch_client = None
 _vector_lock = Lock()
 _vector_chunks: list[dict] = []
 _vector_loaded_at = 0.0
+_vector_refreshing = False
 _VECTOR_TTL_SECONDS = 300.0
 
 
@@ -107,48 +109,144 @@ def invalidate_cache():
         _vector_loaded_at = 0.0
 
 
-def warm_cache(force: bool = False) -> int:
-    global _vector_loaded_at
+def _load_sqlite_vectors() -> list[dict]:
+    try:
+        with transaction() as db:
+            rows = db.execute(
+                """SELECT org, revision, source_id, scope_id, effective_at, model, dimensions, excerpt, embedding
+                   FROM knowledge_vectors"""
+            ).fetchall()
+    except Exception:
+        return []
+    loaded = []
+    for row in rows:
+        try:
+            vec = [float(x) for x in json.loads(row["embedding"])]
+        except Exception:
+            continue
+        unit_vec, norm = _unit_vector(vec)
+        if norm <= 0.0:
+            continue
+        at = datetime.fromisoformat(row["effective_at"].replace("Z", "+00:00"))
+        loaded.append({
+            "org": str(row["org"]),
+            "revision": str(row["revision"]),
+            "source_id": str(row["source_id"]),
+            "scope_id": str(row["scope_id"]),
+            "effective_at": at,
+            "model": str(row["model"]),
+            "dimensions": int(row["dimensions"]),
+            "excerpt": str(row["excerpt"]),
+            "unit_vec": unit_vec,
+        })
+    return loaded
+
+
+def _save_sqlite_vectors(loaded: list[dict]) -> None:
+    if not loaded:
+        return
+    try:
+        with transaction(write=True) as db:
+            for item in loaded:
+                at = item["effective_at"]
+                at_str = at.isoformat() if isinstance(at, datetime) else str(at)
+                db.execute(
+                    """INSERT OR REPLACE INTO knowledge_vectors
+                       (org, revision, source_id, scope_id, effective_at, model, dimensions, excerpt, embedding)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        item["org"],
+                        item["revision"],
+                        item["source_id"],
+                        item["scope_id"],
+                        at_str,
+                        item["model"],
+                        item["dimensions"],
+                        item["excerpt"],
+                        json.dumps(item["unit_vec"]),
+                    ),
+                )
+    except Exception:
+        pass
+
+
+def _refresh_from_clickhouse() -> int:
+    global _vector_loaded_at, _vector_refreshing
     if not settings.clickhouse_host:
         return 0
+    try:
+        for attempt in range(2):
+            try:
+                client = _pooled_client()
+                rows = client.query(
+                    """SELECT org, revision, source_id, scope_id, effective_at, model, dimensions, excerpt, embedding
+                       FROM arbio_knowledge_chunks FINAL
+                       WHERE effective_at <= now()"""
+                ).result_rows
+                loaded = []
+                for org, revision, source_id, scope_id, effective_at, model, dims, excerpt, emb in rows:
+                    vec = [float(x) for x in emb]
+                    unit_vec, norm = _unit_vector(vec)
+                    if norm <= 0.0:
+                        continue
+                    at = (
+                        effective_at
+                        if isinstance(effective_at, datetime)
+                        else datetime.fromisoformat(str(effective_at).replace("Z", "+00:00"))
+                    )
+                    loaded.append({
+                        "org": str(org),
+                        "revision": str(revision),
+                        "source_id": str(source_id),
+                        "scope_id": str(scope_id),
+                        "effective_at": at,
+                        "model": str(model),
+                        "dimensions": int(dims),
+                        "excerpt": str(excerpt),
+                        "unit_vec": unit_vec,
+                    })
+                if loaded:
+                    with _vector_lock:
+                        _vector_chunks[:] = loaded
+                        _vector_loaded_at = time.monotonic()
+                    _save_sqlite_vectors(loaded)
+                return len(loaded)
+            except Exception:
+                _reset_pooled_client()
+                if attempt == 1:
+                    return 0
+        return 0
+    finally:
+        with _vector_lock:
+            _vector_refreshing = False
+
+
+def _trigger_background_refresh() -> None:
+    global _vector_refreshing
+    if not settings.clickhouse_host:
+        return
+    with _vector_lock:
+        if _vector_refreshing:
+            return
+        _vector_refreshing = True
+    threading.Thread(target=_refresh_from_clickhouse, daemon=True).start()
+
+
+def warm_cache(force: bool = False) -> int:
+    global _vector_loaded_at
     now_mono = time.monotonic()
     with _vector_lock:
         if not force and _vector_chunks and (now_mono - _vector_loaded_at) < _VECTOR_TTL_SECONDS:
             return len(_vector_chunks)
-    for attempt in range(2):
-        try:
-            client = _pooled_client()
-            rows = client.query(
-                """SELECT org, revision, source_id, scope_id, effective_at, model, dimensions, excerpt, embedding
-                   FROM arbio_knowledge_chunks FINAL
-                   WHERE effective_at <= now()"""
-            ).result_rows
-            loaded = []
-            for org, revision, source_id, scope_id, effective_at, model, dims, excerpt, emb in rows:
-                vec = [float(x) for x in emb]
-                unit_vec, norm = _unit_vector(vec)
-                if norm <= 0.0:
-                    continue
-                loaded.append({
-                    "org": str(org),
-                    "revision": str(revision),
-                    "source_id": str(source_id),
-                    "scope_id": str(scope_id),
-                    "effective_at": effective_at,
-                    "model": str(model),
-                    "dimensions": int(dims),
-                    "excerpt": str(excerpt),
-                    "unit_vec": unit_vec,
-                })
+    if not force:
+        local = _load_sqlite_vectors()
+        if local:
             with _vector_lock:
-                _vector_chunks[:] = loaded
+                _vector_chunks[:] = local
                 _vector_loaded_at = time.monotonic()
-            return len(loaded)
-        except Exception:
-            _reset_pooled_client()
-            if attempt == 1:
-                return 0
-    return 0
+            _trigger_background_refresh()
+            return len(local)
+    return _refresh_from_clickhouse()
 
 
 def publish(org, revision, records):
@@ -173,30 +271,54 @@ def publish(org, revision, records):
             invalidate_cache()
             return 0
         chunks = []
+        loaded = []
         for _, _, kind, key, _, at, body in (row for row in source if row[2] == "knowledge"):
             note = json.loads(body)
             excerpt = "\n".join(note[key] for key in ("title", "summary", "body") if note.get(key))
             scopes = [link["resourceId"] for link in note["links"] if link["linkMode"] == "include"]
             if scopes:
                 vector = embedding(excerpt)
-                chunks.extend(
-                    (org, revision, key, scope, at, settings.gemini_embedding_model, len(vector), excerpt, vector)
-                    for scope in scopes
-                )
+                unit_vec, norm = _unit_vector(vector)
+                for scope in scopes:
+                    chunks.append((
+                        org, revision, key, scope, at, settings.gemini_embedding_model, len(vector), excerpt, vector
+                    ))
+                    if norm > 0.0:
+                        loaded.append({
+                            "org": str(org),
+                            "revision": str(revision),
+                            "source_id": str(key),
+                            "scope_id": str(scope),
+                            "effective_at": at,
+                            "model": settings.gemini_embedding_model,
+                            "dimensions": len(vector),
+                            "excerpt": excerpt,
+                            "unit_vec": unit_vec,
+                        })
         if chunks:
             client.insert("arbio_knowledge_chunks", chunks, column_names=[
                 "org", "revision", "source_id", "scope_id", "effective_at", "model", "dimensions", "excerpt", "embedding",
             ])
-        invalidate_cache()
-        warm_cache(force=True)
+        if loaded:
+            with _vector_lock:
+                _vector_chunks[:] = loaded
+                _vector_loaded_at = time.monotonic()
+            _save_sqlite_vectors(loaded)
+        else:
+            invalidate_cache()
         return len(chunks)
 
 
 def search(org, revision, scope_ids, query):
     vector = embedding(query)
     dims = len(vector)
-    if not _vector_chunks or (time.monotonic() - _vector_loaded_at) >= _VECTOR_TTL_SECONDS:
+    with _vector_lock:
+        has_chunks = bool(_vector_chunks)
+        stale = (time.monotonic() - _vector_loaded_at) >= _VECTOR_TTL_SECONDS
+    if not has_chunks:
         warm_cache()
+    elif stale:
+        _trigger_background_refresh()
 
     scope_set = set(scope_ids)
     with _vector_lock:

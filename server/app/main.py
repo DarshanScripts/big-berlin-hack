@@ -915,10 +915,10 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 unit_ids = sdata.get("unitIds", [])
                 reservation_ids = sdata.get("reservations", [])
         if unit_ids:
-            eq_rows = db.execute(
+            high_rows = db.execute(
                 """SELECT id, kind, data FROM source_records
                    WHERE org=? AND (
-                     (unit IN (SELECT value FROM json_each(?)) AND kind IN ('equipment','repair','smart_lock','conflict','units'))
+                     (unit IN (SELECT value FROM json_each(?)) AND kind IN ('conflict','repair','smart_lock','units'))
                      OR (kind='email' AND EXISTS (
                            SELECT 1 FROM json_each(json_extract(data,'$.unitIds')) e
                            WHERE e.value IN (SELECT value FROM json_each(?))
@@ -926,16 +926,22 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                    ) ORDER BY effective_at DESC LIMIT 20""",
                 (user["org"], json.dumps(unit_ids), json.dumps(unit_ids)),
             ).fetchall()
-            for r in eq_rows:
+            equip_rows = db.execute(
+                """SELECT id, kind, data FROM source_records
+                   WHERE org=? AND unit IN (SELECT value FROM json_each(?)) AND kind='equipment'
+                   LIMIT 25""",
+                (user["org"], json.dumps(unit_ids)),
+            ).fetchall()
+            for r in list(high_rows) + list(equip_rows):
                 d = json.loads(r["data"])
                 if r["kind"] == "email":
-                    excerpt = f"{'UNREAD ' if not d.get('read') else ''}From {d.get('fromName')}: {d.get('subject')} — {d.get('body', '')[:180]}"
+                    excerpt = f"{'UNREAD ' if not d.get('read') else ''}From {d.get('fromName')}: {d.get('subject')} — {d.get('body', '')[:220]}"
                     context_records.append({"id": f"email-{r['id']}", "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt})
                 elif r["kind"] == "smart_lock":
                     excerpt = f"Lock {d.get('name')} ({d.get('provider')}): battery={d.get('batteryLevel')}%, state={d.get('lockState')}"
                     context_records.append({"id": f"lock-{r['id']}", "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt})
                 elif r["kind"] == "conflict":
-                    context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking", "excerpt": d.get("summary", "")})
+                    context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", "")})
                 elif r["kind"] == "units" and d.get("notes"):
                     context_records.append({"id": f"unit-{r['id']}", "sourceType": "unit_notes", "label": d.get("name") or "Unit notes", "excerpt": d["notes"]})
                 else:
@@ -1144,10 +1150,14 @@ async def resend_event(request: Request):
 
     if not settings.resend_webhook_secret:
         raise Problem(503, "webhook_unavailable", "Email webhook has not been configured.")
+    raw = await request.body()
     try:
-        event = Webhook(settings.resend_webhook_secret).verify(await request.body(), dict(request.headers))
-    except (WebhookVerificationError, ValueError):
+        Webhook(settings.resend_webhook_secret).verify(raw, dict(request.headers))
+        event = json.loads(raw.decode("utf-8"))
+    except (WebhookVerificationError, ValueError, UnicodeDecodeError):
         raise Problem(401, "signature_invalid", "Invalid webhook signature.") from None
+    if not isinstance(event, dict):
+        return Response(status_code=204)
     kind = event.get("type")
     incoming = event.get("data") or {}
     if kind == "email.received" and incoming.get("email_id"):
