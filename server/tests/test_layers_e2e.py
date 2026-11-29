@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
@@ -24,7 +25,7 @@ S04_RESV = "rsv-03585cf0370c"
 S02_RESV = "rsv-198d6c3f0eda"
 S09_RESV = "rsv-c3c3c18f9dec"
 BROWSER = {"Origin": "http://127.0.0.1:5173"}
-VONAGE_SECRET = "layer-e2e-vonage-webhook-secret-32bytes"
+VONAGE_SECRET = secrets.token_hex(24)
 
 
 def _sign_vonage(raw: bytes) -> str:
@@ -55,7 +56,7 @@ def layer_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "gradium_api_key", "")
     monkeypatch.setattr(settings, "google_api_key", "")
     monkeypatch.setattr(settings, "clickhouse_host", "")
-    monkeypatch.setattr(settings, "resend_api_key", "re_test_key")
+    monkeypatch.setattr(settings, "resend_api_key", f"mock-send-{secrets.token_hex(4)}")
     monkeypatch.setattr(settings, "email_from", "onboarding@resend.dev")
     monkeypatch.setattr(settings, "email_reply_domain", "resend.dev")
     monkeypatch.setattr(settings, "enable_voice_worker", False)

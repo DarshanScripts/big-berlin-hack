@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import secrets
 import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
@@ -23,9 +24,11 @@ S01_RESV = "rsv-3eeb36b503f1"
 S04_RESV = "rsv-03585cf0370c"
 S09_RESV = "rsv-c3c3c18f9dec"
 BROWSER = {"Origin": "http://127.0.0.1:5173"}
-VOICE_SECRET = "deep-acceptance-vonage-secret-32b"
-RESEND_SECRET_RAW = b"deep-acceptance-resend-webhook-secret-32"
+VOICE_SECRET = secrets.token_hex(24)
+RESEND_SECRET_RAW = secrets.token_bytes(32)
 RESEND_SECRET = "whsec_" + base64.b64encode(RESEND_SECRET_RAW).decode()
+SEND_CREDENTIAL = f"mock-send-{secrets.token_hex(6)}"
+RECEIVE_CREDENTIAL = f"mock-recv-{secrets.token_hex(6)}"
 
 
 def _sign_vonage(body: bytes, secret: str = VOICE_SECRET) -> str:
@@ -81,7 +84,7 @@ def deep_env(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "gradium_api_key", "")
     monkeypatch.setattr(settings, "google_api_key", "")
     monkeypatch.setattr(settings, "clickhouse_host", "")
-    monkeypatch.setattr(settings, "resend_api_key", "re_deep_test_key")
+    monkeypatch.setattr(settings, "resend_api_key", SEND_CREDENTIAL)
     monkeypatch.setattr(settings, "resend_webhook_secret", RESEND_SECRET)
     monkeypatch.setattr(settings, "email_from", "support@arbio.example")
     monkeypatch.setattr(settings, "email_reply_domain", "reply.arbio.example")
@@ -165,7 +168,7 @@ def test_security_isolation_idempotency_and_signature_enforcement(deep_env):
         assert anon.post(
             "/webhooks/vonage/answer",
             content=v_body,
-            headers={"Authorization": _sign_vonage(v_body, secret="wrong-secret")},
+            headers={"Authorization": _sign_vonage(v_body, secret=secrets.token_hex(24))},
         ).status_code == 401
         assert anon.post(
             "/webhooks/vonage/answer",
@@ -174,11 +177,11 @@ def test_security_isolation_idempotency_and_signature_enforcement(deep_env):
         ).status_code == 401
 
         r_body = json.dumps({"type": "email.delivered", "data": {"email_id": "em-1"}}).encode()
-        assert anon.post("/webhooks/resend", content=r_body, headers=_sign_svix("msg_bad", r_body, b"wrong-secret-bytes-1234567890123")).status_code == 401
+        assert anon.post("/webhooks/resend", content=r_body, headers=_sign_svix("msg_bad", r_body, secrets.token_bytes(32))).status_code == 401
 
 
 def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, monkeypatch):
-    monkeypatch.setattr(settings, "resend_receiving_api_key", "re_receiving_test_key")
+    monkeypatch.setattr(settings, "resend_receiving_api_key", RECEIVE_CREDENTIAL)
     sent_payloads: list[dict] = []
 
     class FakePostResp:
@@ -210,7 +213,7 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
             return self._p
 
     def fake_get(url, params=None, headers=None, timeout=10):
-        assert headers["Authorization"] == "Bearer re_receiving_test_key"
+        assert headers["Authorization"] == f"Bearer {RECEIVE_CREDENTIAL}"
         if not receiving_allowed:
             return httpx.Response(401, request=httpx.Request("GET", url))
         eid = url.rsplit("/", 1)[-1]
@@ -270,7 +273,7 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
         assert job1 is not None
         outreach.send(job1)
         assert len(sent_payloads) == 1
-        assert sent_payloads[0]["headers"]["Authorization"] == "Bearer re_deep_test_key"
+        assert sent_payloads[0]["headers"]["Authorization"] == f"Bearer {SEND_CREDENTIAL}"
         assert sent_payloads[0]["headers"]["Idempotency-Key"] == job1["payload"]["communicationId"]
 
         bounced_body = json.dumps({"type": "email.bounced", "data": {"email_id": "re_msg_1"}}).encode()
@@ -434,7 +437,7 @@ def test_voice_decline_transcription_unverified_caller_and_staff_no_answer(deep_
 
 def test_clickhouse_outage_fallback_and_sqlite_vector_mirror(deep_env, monkeypatch):
     monkeypatch.setattr(settings, "clickhouse_host", "unreachable.clickhouse.invalid")
-    monkeypatch.setattr(settings, "google_api_key", "fake-key-for-fallback")
+    monkeypatch.setattr(settings, "google_api_key", f"mock-fallback-{secrets.token_hex(4)}")
     monkeypatch.setattr(settings, "gemini_embedding_model", "gemini-embedding-2")
 
     def boom(*args, **kwargs):

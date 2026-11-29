@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -19,7 +20,7 @@ ORG = "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
 S01 = "rsv-3eeb36b503f1"
 S09 = "rsv-c3c3c18f9dec"
 BROWSER = {"origin": "http://127.0.0.1:5173"}
-VONAGE_SECRET = "test-vonage-webhook-signature-secret-32bytes"
+VONAGE_SECRET = secrets.token_hex(24)
 
 
 def _sign_vonage(raw: bytes) -> str:

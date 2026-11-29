@@ -1168,20 +1168,19 @@ class VoiceService:
                     matches.append((str(row["org"]), str(row["reservation"])))
             if not matches:
                 return None
-            resv_ids = [r for _, r in matches]
-            placeholders = ",".join("?" for _ in resv_ids)
+            resv_json = json.dumps([r for _, r in matches])
             code_row = db.execute(
-                f"SELECT org, reservation, case_id FROM codes WHERE reservation IN ({placeholders}) AND expires > ? ORDER BY expires DESC LIMIT 1",
-                (*resv_ids, current_iso),
+                "SELECT org, reservation, case_id FROM codes WHERE reservation IN (SELECT value FROM json_each(?)) AND expires > ? ORDER BY expires DESC LIMIT 1",
+                (resv_json, current_iso),
             ).fetchone()
             if code_row:
                 return str(code_row["org"]), str(code_row["reservation"]), code_row["case_id"]
             sess_row = db.execute(
-                f"""SELECT i.org, i.reservation FROM credentials c
+                """SELECT i.org, i.reservation FROM credentials c
                     JOIN identities i ON i.id = c.identity
-                    WHERE i.role = 'guest' AND i.reservation IN ({placeholders}) AND c.expires > ?
+                    WHERE i.role = 'guest' AND i.reservation IN (SELECT value FROM json_each(?)) AND c.expires > ?
                     ORDER BY c.expires DESC LIMIT 1""",
-                (*resv_ids, current_iso),
+                (resv_json, current_iso),
             ).fetchone()
             if sess_row:
                 return str(sess_row["org"]), str(sess_row["reservation"]), None

@@ -287,6 +287,8 @@ def test_scenario5_outbound_contractor_call_and_arbio_route_setup(monkeypatch):
 
 
 def test_scenario6_gemini_3_8_live_session_selection_and_fallback():
+    import secrets
+
     from livekit.plugins import google as lk_google
     from pydantic import SecretStr
     from phone_agent.settings import AgentSettings
@@ -297,10 +299,10 @@ def test_scenario6_gemini_3_8_live_session_selection_and_fallback():
     base_kwargs = dict(
         _env_file=None,
         livekit_url="wss://example.livekit.cloud",
-        livekit_api_key="APIkey",
-        livekit_api_secret=SecretStr("secret"),
-        gradium_api_key=SecretStr("gd_test"),
-        google_api_key=SecretStr("AIzaTestKey"),
+        livekit_api_key=f"lk-{secrets.token_hex(4)}",
+        livekit_api_secret=SecretStr(secrets.token_hex(16)),
+        gradium_api_key=SecretStr(secrets.token_hex(12)),
+        google_api_key=SecretStr(secrets.token_hex(16)),
         gemini_model="gemini-3.8-flash",
         gemini_thinking_level="NONE",
     )
