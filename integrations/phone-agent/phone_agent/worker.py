@@ -633,6 +633,8 @@ async def entrypoint(ctx: JobContext) -> None:
         caller = await ctx.wait_for_participant(kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP)
 
     gradium_key = settings.gradium_api_key.get_secret_value()
+    raw_effort = (settings.gemini_thinking_level or "none").strip().lower()
+    effort = raw_effort if raw_effort in {"none", "minimal", "low", "medium", "high"} else "none"
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
         stt=gradium.STT(api_key=gradium_key, language=settings.gradium_language),
@@ -640,7 +642,7 @@ async def entrypoint(ctx: JobContext) -> None:
             model=settings.gemini_model,
             api_key=settings.google_api_key.get_secret_value(),
             base_url=GEMINI_COMPATIBILITY_URL,
-            reasoning_effort="low",
+            reasoning_effort=effort,
             _strict_tool_schema=False,
         ),
         tts=gradium.TTS(

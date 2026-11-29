@@ -36,7 +36,9 @@ def fast_gemini_models() -> list[str]:
 
 
 def gemini_thinking_config(types_mod):
-    lvl_name = (settings.gemini_thinking_level or "LOW").strip().upper()
+    lvl_name = (settings.gemini_thinking_level or "NONE").strip().upper()
+    if lvl_name in {"NONE", "OFF", "0"}:
+        return types_mod.ThinkingConfig(thinking_budget=0)
     lvl = getattr(types_mod.ThinkingLevel, lvl_name, types_mod.ThinkingLevel.LOW)
     return types_mod.ThinkingConfig(thinking_level=lvl)
 
