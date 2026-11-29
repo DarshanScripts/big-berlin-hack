@@ -82,6 +82,7 @@ class CallRuntimeState:
     caller_consented: bool = True
     allow_live_assist: bool = False
     staff_joined: bool = False
+    autonomous_announced: bool = False
     sequence: int = 0
     summary: str = "Inbound caller."
     evidence_ids: list[str] = field(default_factory=list)
@@ -343,6 +344,55 @@ class ArbioCallCoordinator:
             )
         return "Outbound confirmation logged. Thank the contact politely."
 
+    async def _publish_transcript(self, speaker: str, text: str, *, is_final: bool) -> str | None:
+        if not (self.state.case_id and self.state.org_id and self.state.caller_consented):
+            return None
+        cleaned = redact_text(text.strip())
+        if not cleaned:
+            return None
+        self.state.sequence += 1
+        seg_id = f"seg-{uuid4().hex[:12]}"
+        await self.client.publish_event(
+            org_id=self.state.org_id,
+            case_id=self.state.case_id,
+            event_type="transcript.segment",
+            data={
+                "segmentId": seg_id,
+                "callId": self.state.call_id,
+                "speaker": speaker,
+                "sequence": self.state.sequence,
+                "occurredAt": self._now(),
+                "text": cleaned,
+                "isFinal": is_final,
+            },
+            event_id=seg_id if is_final else None,
+        )
+        return seg_id
+
+    async def _publish_autonomous_call_state(self, summary: str) -> None:
+        if not (self.state.case_id and self.state.org_id) or self.state.autonomous_announced:
+            return
+        self.state.autonomous_announced = True
+        self.state.version += 1
+        if summary and not self.state.summary:
+            self.state.summary = summary[:180]
+        await self.client.publish_event(
+            org_id=self.state.org_id,
+            case_id=self.state.case_id,
+            event_type="call.state",
+            data={
+                "callId": self.state.call_id,
+                "caseId": self.state.case_id,
+                "mode": "autonomous",
+                "version": self.state.version,
+                "state": "connected",
+                "terminalReason": None,
+                "summary": self.state.summary or "Live voice agent conversation.",
+                "evidenceIds": self.state.evidence_ids,
+            },
+            event_id=f"call-ai-{self.state.call_id}-{self.state.version}",
+        )
+
     async def handle_caller_transcript(
         self,
         text: str,
@@ -359,41 +409,28 @@ class ArbioCallCoordinator:
         redacted = redact_text(cleaned)
 
         if self.state.mode == "staff_assist":
-            if self.state.case_id and self.state.org_id and self.state.caller_consented:
-                self.state.sequence += 1
-                seg_id = f"seg-{uuid4().hex[:12]}"
-                await self.client.publish_event(
+            seg_id = await self._publish_transcript(speaker, redacted, is_final=is_final)
+            if is_final and seg_id and self.state.case_id and self.state.org_id:
+                await self.client.trigger_suggestion(
                     org_id=self.state.org_id,
                     case_id=self.state.case_id,
-                    event_type="transcript.segment",
-                    data={
-                        "segmentId": seg_id,
-                        "callId": self.state.call_id,
-                        "speaker": speaker,
-                        "sequence": self.state.sequence,
-                        "occurredAt": self._now(),
-                        "text": redacted,
-                        "isFinal": is_final,
-                    },
-                    event_id=seg_id if is_final else None,
+                    call_id=self.state.call_id,
+                    question=redacted,
+                    segment_id=seg_id,
                 )
-                if is_final:
-                    await self.client.trigger_suggestion(
-                        org_id=self.state.org_id,
-                        case_id=self.state.case_id,
-                        call_id=self.state.call_id,
-                        question=redacted,
-                        segment_id=seg_id,
-                    )
             return {"action": "stop"}
 
         if not is_final:
+            if self.state.mode in ("autonomous", "outbound_case") and self.state.case_id:
+                await self._publish_transcript(speaker, redacted, is_final=False)
             return {"action": "none"}
 
         if self.state.mode == "handoff_pending":
             return {"action": "stop"}
 
         if self.state.mode == "outbound_case":
+            await self._publish_autonomous_call_state(redacted)
+            await self._publish_transcript(speaker, redacted, is_final=True)
             return {"action": "outbound"}
 
         if wants_disable_transcription(redacted):
@@ -437,6 +474,7 @@ class ArbioCallCoordinator:
                     mode=self.state.mode,
                     caller_consented=self.state.caller_consented,
                 )
+                await self._publish_autonomous_call_state(redacted)
         elif self.state.case_id and self.state.reservation_id:
             await self.client.add_turn(
                 org_id=self.state.org_id,
@@ -446,6 +484,8 @@ class ArbioCallCoordinator:
                 text=redacted,
             )
 
+        await self._publish_autonomous_call_state(redacted)
+        await self._publish_transcript(speaker, redacted, is_final=True)
         context_text = await self.ensure_case_and_context(redacted)
         if handoff_reason:
             await self.request_handoff(handoff_reason)
@@ -454,13 +494,14 @@ class ArbioCallCoordinator:
 
     async def handle_assistant_reply(self, text: str) -> None:
         cleaned = text.strip()
-        if not cleaned or self.state.mode != "autonomous" or not self.state.case_id or not self.state.org_id:
+        if not cleaned or self.state.mode not in ("autonomous", "outbound_case") or not self.state.case_id or not self.state.org_id:
             return
         await self.client.post_reply(
             org_id=self.state.org_id,
             case_id=self.state.case_id,
             text=cleaned,
         )
+        await self._publish_transcript("assistant", cleaned, is_final=True)
 
     async def on_staff_joined(self, *, allow_live_assist: bool | None = None) -> str:
         if allow_live_assist is None:
@@ -903,7 +944,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     @session.on("user_input_transcribed")
     def _on_transcribed(ev: Any) -> None:
-        if coordinator.state.mode == "staff_assist" and not getattr(ev, "is_final", False):
+        if coordinator.state.mode in ("staff_assist", "autonomous", "outbound_case") and not getattr(ev, "is_final", False):
             transcript = str(getattr(ev, "transcript", "") or "").strip()
             if transcript:
                 asyncio.create_task(

@@ -363,7 +363,8 @@ function CaseVoice({ caseId, offeredCall, chat, setChat, voice, voicePhase, setV
 			suggestion,
 		})),
 	], [segments, suggestions])
-	const hasHumanDialogue = segments.some(segment => segment.speaker === 'staff' || segment.speaker === 'caller')
+	const hasHumanDialogue = segments.some(segment => segment.speaker === 'staff')
+		|| ((call?.mode === 'staff_assist' || call?.mode === 'staff_only') && segments.some(segment => segment.speaker === 'caller'))
 
 	return <VoiceThread
 		scope={{ type: 'case', id: caseId }}

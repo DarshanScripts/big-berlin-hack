@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     email_reply_domain: str = ""
     transcript_retention_days: int = 30
     max_outbound_attempts_per_contact: int = 5
+    arbio_auto_session: bool = False
+    arbio_guest_reservation: str = "rsv-c3c3c18f9dec"
 
     def model_post_init(self, _context):
         self.database_path = ROOT / self.database_path

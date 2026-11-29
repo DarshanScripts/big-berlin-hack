@@ -131,9 +131,39 @@ def same_origin(request):
         raise Problem(403, "origin", "Use the support portal to submit changes.")
 
 
+def _auto_identity(role: str):
+    with transaction(write=True) as db:
+        if role == "staff":
+            row = db.execute("SELECT * FROM identities WHERE role='staff' ORDER BY rowid DESC LIMIT 1").fetchone()
+            if row:
+                return dict(row)
+            org_row = db.execute("SELECT DISTINCT org FROM source_records LIMIT 1").fetchone()
+            org = org_row[0] if org_row else "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
+            sid = new_id()
+            db.execute("INSERT INTO identities VALUES (?,?,?,?,?)", (sid, "staff", org, TEAM, None))
+            return {"id": sid, "role": "staff", "org": org, "team": TEAM, "reservation": None}
+        resv = settings.arbio_guest_reservation or "rsv-c3c3c18f9dec"
+        row = db.execute(
+            "SELECT * FROM identities WHERE role='guest' AND reservation=? ORDER BY rowid DESC LIMIT 1",
+            (resv,),
+        ).fetchone()
+        if row:
+            return dict(row)
+        rrow = db.execute("SELECT org, id FROM reservations WHERE id=?", (resv,)).fetchone()
+        if not rrow:
+            rrow = db.execute("SELECT org, id FROM reservations LIMIT 1").fetchone()
+        if not rrow:
+            return None
+        gid = new_id()
+        db.execute("INSERT INTO identities VALUES (?,?,?,?,?)", (gid, "guest", rrow["org"], None, rrow["id"]))
+        return {"id": gid, "role": "guest", "org": rrow["org"], "team": None, "reservation": rrow["id"]}
+
+
 def identity(request: Request):
     token = request.cookies.get(COOKIE)
     if not token:
+        if settings.arbio_auto_session:
+            return None
         raise Problem(401, "enrollment_required", "Open your enrollment link to sign in.")
     with transaction() as db:
         user = db.execute(
@@ -142,20 +172,30 @@ def identity(request: Request):
             (digest(token), now().isoformat()),
         ).fetchone()
     if not user:
+        if settings.arbio_auto_session:
+            return None
         raise Problem(401, "enrollment_required", "Open your enrollment link to sign in.")
     return dict(user)
 
 
 def guest(user=Depends(identity)):
-    if user["role"] != "guest":
-        raise Problem(403, "role", "A guest session is required.")
-    return user
+    if user and user["role"] == "guest":
+        return user
+    if settings.arbio_auto_session:
+        auto = _auto_identity("guest")
+        if auto:
+            return auto
+    raise Problem(403, "role", "A guest session is required.")
 
 
 def staff(user=Depends(identity)):
-    if user["role"] != "staff":
-        raise Problem(403, "role", "A staff session is required.")
-    return user
+    if user and user["role"] == "staff":
+        return user
+    if settings.arbio_auto_session:
+        auto = _auto_identity("staff")
+        if auto:
+            return auto
+    raise Problem(403, "role", "A staff session is required.")
 
 
 app.include_router(situation_router(staff, same_origin))
@@ -909,7 +949,7 @@ def ingest_voice_event(body: VoiceEvent):
         with transaction() as db:
             _, item = case_record(db, event.caseId, {"org": body.orgId, "role": "voice"})
         call = item["activeCall"]
-        if not call or call["callId"] != data.callId or call["mode"] != "staff_assist":
+        if not call or call["callId"] != data.callId or call["mode"] not in {"staff_assist", "autonomous", "intake"}:
             raise Problem(409, "stale_call", "Live assist is no longer active on this call.")
         with interim_lock:
             interim_events.append((next(interim_ids), body.orgId, event.model_dump(mode="json") | {"eventId": None}))
@@ -938,7 +978,7 @@ def ingest_voice_event(body: VoiceEvent):
         else:
             if not call or call["callId"] != data.callId:
                 raise Problem(409, "stale_call", "Call is no longer active on the case.")
-            if isinstance(event, c.TranscriptEvent) and call["mode"] != "staff_assist":
+            if isinstance(event, c.TranscriptEvent) and call["mode"] not in {"staff_assist", "autonomous", "intake"}:
                 raise Problem(409, "stale_call", "Live assist is no longer active on this call.")
             if isinstance(event, c.SuggestionEvent):
                 if data.caseId != event.caseId:
