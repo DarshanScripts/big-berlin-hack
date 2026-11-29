@@ -48,7 +48,9 @@ class AgentSettings(LiveKitSettings):
     gradium_language: str = "en"
     gradium_voice_id: str = ""
     google_api_key: SecretStr
-    gemini_model: str = "gemini-3.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_voice_model: str = "gemini-3.8-live"
+    gemini_voice_name: str = "Puck"
     gemini_thinking_level: str = "NONE"
     api_internal_url: str = "http://127.0.0.1:8000"
     voice_service_token: SecretStr = SecretStr("")

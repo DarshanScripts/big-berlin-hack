@@ -15,8 +15,10 @@ from phone_agent.settings import RouteSettings
 from phone_agent.telephony import configure_arbio_inbound
 from phone_agent.worker import (
     ArbioCallCoordinator,
+    build_agent_session,
     extract_caller_phone,
     format_evidence_context,
+    uses_gemini_live,
 )
 
 
@@ -282,3 +284,38 @@ def test_scenario5_outbound_contractor_call_and_arbio_route_setup(monkeypatch):
     assert rule.hide_phone_number is False
     assert rule.room_config.max_participants == 4
     assert rule.room_config.agents[0].agent_name == "bbh-phone-agent"
+
+
+def test_scenario6_gemini_3_8_live_session_selection_and_fallback():
+    from livekit.plugins import google as lk_google
+    from pydantic import SecretStr
+    from phone_agent.settings import AgentSettings
+
+    assert uses_gemini_live("gemini-3.8-live") is True
+    assert uses_gemini_live("gemini-3.8-flash") is False
+
+    base_kwargs = dict(
+        _env_file=None,
+        livekit_url="wss://example.livekit.cloud",
+        livekit_api_key="APIkey",
+        livekit_api_secret=SecretStr("secret"),
+        gradium_api_key=SecretStr("gd_test"),
+        google_api_key=SecretStr("AIzaTestKey"),
+        gemini_model="gemini-3.8-flash",
+        gemini_thinking_level="NONE",
+    )
+
+    async def _check() -> None:
+        live_settings = AgentSettings(**base_kwargs, gemini_voice_model="gemini-3.8-live", gemini_voice_name="Puck")
+        live_session, is_live = build_agent_session(live_settings, vad=None)
+        assert is_live is True
+        assert isinstance(live_session.llm, lk_google.realtime.RealtimeModel)
+        await live_session.aclose()
+
+        pipe_settings = AgentSettings(**base_kwargs, gemini_voice_model="gemini-3.8-flash")
+        pipe_session, is_pipe_live = build_agent_session(pipe_settings, vad=None)
+        assert is_pipe_live is False
+        assert not isinstance(pipe_session.llm, lk_google.realtime.RealtimeModel)
+        await pipe_session.aclose()
+
+    asyncio.run(_check())
