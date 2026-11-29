@@ -81,6 +81,61 @@ stop_service() {
 	rm -f -- "$runtime/$name.pid"
 }
 
+get_cloudflared_url() {
+	[[ -f "$runtime/cloudflared.log" ]] || return 0
+	grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$runtime/cloudflared.log" 2>/dev/null | head -n 1 || true
+}
+
+ensure_cloudflared() {
+	local cf_bin url pid identity attempt
+	if running cloudflared; then
+		url="$(get_cloudflared_url)"
+		if [[ -n "$url" ]]; then
+			printf '%s\n' "$url"
+			return 0
+		fi
+	fi
+	cf_bin="$(command -v cloudflared 2>/dev/null || true)"
+	if [[ -z "$cf_bin" && -x "${HOME}/.local/bin/cloudflared" ]]; then
+		cf_bin="${HOME}/.local/bin/cloudflared"
+	fi
+	[[ -n "$cf_bin" ]] || return 0
+	rm -f -- "$runtime/cloudflared.log"
+	(
+		exec 9>&-
+		cd "$root"
+		exec setsid "$cf_bin" tunnel --url "$api_url"
+	) </dev/null >"$runtime/cloudflared.log" 2>&1 &
+	pid=$!
+	for (( attempt=0; attempt<60; attempt++ )); do
+		if identity="$(process_identity "$pid")"; then
+			printf '%s %s\n' "$pid" "$identity" >"$runtime/cloudflared.pid"
+		elif ! kill -0 "$pid" 2>/dev/null; then
+			break
+		fi
+		url="$(get_cloudflared_url)"
+		if [[ -n "$url" ]]; then
+			printf 'Started Cloudflare tunnel: %s\n' "$url" >&2
+			printf '%s\n' "$url"
+			return 0
+		fi
+		sleep .25
+	done
+	stop_service cloudflared >/dev/null 2>&1 || true
+	printf 'cloudflared did not expose an HTTPS tunnel. See %s/cloudflared.log\n' "$runtime" >&2
+	return 0
+}
+
+ensure_tunnel() {
+	local url
+	url="$(ensure_cloudflared)"
+	if [[ -n "$url" ]]; then
+		printf '%s\n' "$url"
+		return 0
+	fi
+	ensure_ngrok
+}
+
 get_ngrok_url() {
 	local payload
 	payload="$(curl --fail --silent --max-time 2 http://127.0.0.1:4040/api/tunnels 2>/dev/null || true)"
@@ -192,8 +247,12 @@ open_session_browsers() {
 	local guest_name="${found_names[$guest_idx]}"
 	local guest_priv="${found_private[$guest_idx]}"
 
-	local staff_url="$web_url/ops" guest_url="$web_url/" raw_json parsed_staff parsed_guest
-	if [[ "$run_mode" == live ]]; then
+	local staff_url="$web_url/map" guest_url="$web_url/help" raw_json parsed_staff parsed_guest
+	local auto_session=0
+	if grep -qE '^ARBIO_AUTO_SESSION=(1|true|yes)$' "$root/.env" 2>/dev/null; then
+		auto_session=1
+	fi
+	if [[ "$run_mode" == live && "$auto_session" == 0 ]]; then
 		raw_json="$(cd "$root/server" && APP_ORIGIN="${APP_ORIGIN:-$web_url}" .venv/bin/python -m app.local_boot issue-links 2>/dev/null || true)"
 		if [[ -n "$raw_json" ]]; then
 			{
@@ -216,7 +275,7 @@ except Exception:
 	(exec 9>&-; exec setsid "$staff_bin" --new-window "$staff_url") </dev/null >/dev/null 2>&1 &
 	sleep .3
 	(exec 9>&-; exec setsid "$guest_bin" "$guest_priv" --new-window "$guest_url") </dev/null >/dev/null 2>&1 &
-	printf 'Opened Staff (/ops) in %s and Guest (/) in %s private window.\n' "$staff_name" "$guest_name"
+	printf 'Opened Staff (/map) in %s and Guest (/help) in %s private window.\n' "$staff_name" "$guest_name"
 }
 
 if [[ "$operation" == stop ]]; then
@@ -224,6 +283,7 @@ if [[ "$operation" == stop ]]; then
 	stop_service worker
 	stop_service web
 	stop_service api
+	stop_service cloudflared
 	stop_service ngrok
 	exit 0
 fi
@@ -340,12 +400,12 @@ start_worker() {
 
 vite_args=(--host 127.0.0.1 --port 5173 --strictPort)
 if [[ "$mode" == live ]]; then
-	ngrok_url="$(ensure_ngrok)"
+	tunnel_url="$(ensure_tunnel)"
 	staff_agent_name="${LIVEKIT_STAFF_AGENT_NAME:-arbio-staff-local-$(hostname)-$(id -u)-$$}"
 	api_env=(APP_ORIGIN="${APP_ORIGIN:-$web_url}" LIVEKIT_STAFF_AGENT_NAME="$staff_agent_name")
-	if [[ -n "$ngrok_url" ]]; then
-		api_env+=(PUBLIC_WEBHOOK_BASE_URL="$ngrok_url")
-		sync_vonage_webhooks "$ngrok_url"
+	if [[ -n "$tunnel_url" ]]; then
+		api_env+=(PUBLIC_WEBHOOK_BASE_URL="$tunnel_url")
+		sync_vonage_webhooks "$tunnel_url"
 	fi
 	if [[ ! -f "$root/var/cases.sqlite3" ]]; then
 		(cd "$root/server" && .venv/bin/python -m app.import_pack >/dev/null)
