@@ -504,7 +504,7 @@ def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env)
             headers={"Authorization": _sign_vonage(empty_dtmf)},
         )
         assert r_code.status_code == 200
-        assert "speak your six digit code" in r_code.json()[0]["text"]
+        assert "speak the six digits" in r_code.json()[0]["text"]
         ep = next(a for a in r_code.json() if a["action"] == "connect")["endpoint"][0]
         media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
 
@@ -539,4 +539,64 @@ def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env)
                         break
                 time.sleep(0.05)
             assert case_id is not None
+
+
+def _synth_dtmf_tone(key: str, duration_ms: int = 100) -> bytes:
+    import math, struct
+    from app.voice.dtmf import HIGH_FREQS, KEYPAD, LOW_FREQS, SAMPLE_RATE
+
+    f_low = f_high = 0.0
+    for r, row in enumerate(KEYPAD):
+        for c_idx, val in enumerate(row):
+            if val == key:
+                f_low = LOW_FREQS[r]
+                f_high = HIGH_FREQS[c_idx]
+    n = int(SAMPLE_RATE * duration_ms / 1000)
+    samples = [
+        int(10000 * (math.sin(2 * math.pi * f_low * i / SAMPLE_RATE) + math.sin(2 * math.pi * f_high * i / SAMPLE_RATE)))
+        for i in range(n)
+    ]
+    return struct.pack(f"<{n}h", *samples)
+
+
+def test_inband_dtmf_keypad_verification_over_websocket_audio(deep_env):
+    from app.voice.dtmf import InbandDtmfDecoder
+
+    dec = InbandDtmfDecoder()
+    silence = b"\x00\x00" * 800
+    all_keys = "0123456789*#"
+    decoded = []
+    for k in all_keys:
+        decoded.extend(dec.feed(_synth_dtmf_tone(k, 100) + silence))
+    assert "".join(decoded) == all_keys
+
+    with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as hook:
+        _login(guest, "guest", S01_RESV)
+        _login(staff, "staff", phone="+491550000999")
+        pcode = guest.post("/api/guest/phone-code", headers=BROWSER, json={}).json()["code"]
+
+        ans_body = json.dumps({"uuid": "leg-inband-1"}).encode()
+        ans = hook.post("/webhooks/vonage/answer", content=ans_body, headers={"Authorization": _sign_vonage(ans_body)})
+        leg_token = ans.json()[1]["eventUrl"][0].split("/webhooks/vonage/input/")[1].split("?")[0]
+
+        empty_dtmf = json.dumps({"uuid": None, "dtmf": {"digits": "", "timed_out": True}}).encode()
+        r_code = hook.post(f"/webhooks/vonage/input/{leg_token}?step=code", content=empty_dtmf, headers={"Authorization": _sign_vonage(empty_dtmf)})
+        ep = next(a for a in r_code.json() if a["action"] == "connect")["endpoint"][0]
+        media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
+        call_id = ep["headers"]["x-arbio-call-id"]
+
+        with hook.websocket_connect(f"/webhooks/vonage/media/{media_tok}", headers={"Sec-WebSocket-Protocol": "WSBRIDGE"}) as ws:
+            ws.send_text(json.dumps({"event": "websocket:connected", "content-type": "audio/l16;rate=16000", **ep["headers"]}))
+            for digit in pcode:
+                ws.send_bytes(_synth_dtmf_tone(digit, 100))
+                ws.send_bytes(silence)
+            assert len(ws.receive_bytes()) > 0
+            assert voice_service.sessions[call_id].mode == "voice_consent"
+
+            ws.send_bytes(_synth_dtmf_tone("1", 100))
+            ws.send_bytes(silence)
+            assert len(ws.receive_bytes()) > 0
+            assert voice_service.sessions[call_id].mode == "autonomous"
+            assert voice_service.sessions[call_id].caller_consented is True
+
 

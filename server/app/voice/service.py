@@ -15,6 +15,7 @@ from fastapi import APIRouter, FastAPI, Query, Request, WebSocket, WebSocketDisc
 from fastapi.responses import JSONResponse
 
 from app.store import Problem, new_id, now, settings, transaction
+from app.voice.dtmf import InbandDtmfDecoder
 from app.voice.gradium_adapter import GradiumSpeechAdapter
 from app.voice.playbooks import (
     build_call_suggestion,
@@ -64,6 +65,8 @@ class VoiceCallSession:
     stt_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     sequence: int = 0
     buffer_cleared_count: int = 0
+    dtmf_decoder: InbandDtmfDecoder = field(default_factory=InbandDtmfDecoder)
+    inband_digits: str = ""
 
 
 log = logging.getLogger(__name__)
@@ -624,34 +627,20 @@ class VoiceService:
         if session.mode == "voice_verify" and speaker == "caller":
             if not is_final:
                 return
-            lower = text.lower()
-            if any(w in lower.split() for w in ("zero", "person", "human", "agent", "operator")):
+            digits = _spoken_to_digits(text)
+            if len(digits) >= 6:
+                await self._verify_voice_code(session, digits[:6])
+                return
+            lower_words = set(re.findall(r"[a-z0-9]+", text.lower()))
+            if digits == "0" or (lower_words & {"person", "human", "agent", "operator"}):
                 self._pause_session_assist(session.call_id)
                 async with self._client() as client:
                     await self._request_handoff(client, session, "unverified_caller", [])
                 await self._speak_autonomous(session, "Connecting you to a team member. Please stay on the line.", allow_modes=("handoff_pending",))
                 return
-            digits = _spoken_to_digits(text)
-            code = digits[:6] if len(digits) >= 6 else ""
-            if code:
-                async with self._client() as client:
-                    res = await client.post("/api/internal/voice/phone-code/consume", json={"code": code})
-                if res.status_code == 200:
-                    ctx = res.json()
-                    session.org_id = ctx["orgId"]
-                    session.reservation_id = ctx["reservationId"]
-                    session.case_id = ctx.get("caseId")
-                    session.mode = "voice_consent"
-                    log.info("Voice code verified for call=%s reservation=%s", session.call_id, session.reservation_id)
-                    await self._speak_autonomous(
-                        session,
-                        "Reservation verified. Say yes to consent to AI transcription and live assistance, or say no to speak directly to a person.",
-                        allow_modes=("voice_consent",),
-                    )
-                    return
             await self._speak_autonomous(
                 session,
-                "I did not recognize that six digit code. Please say the six digits slowly, or say zero for a team member.",
+                "Please type or say your six digit code now, or press zero for a team member.",
                 allow_modes=("voice_verify",),
             )
             return
@@ -661,25 +650,14 @@ class VoiceService:
                 return
             words = set(re.findall(r"[a-z0-9]+", text.lower()))
             if words & {"yes", "yeah", "yep", "sure", "ok", "okay", "agree", "consent", "one", "1"}:
-                session.caller_consented = True
-                session.mode = "autonomous"
-                log.info("Voice consent granted for call=%s", session.call_id)
-                await self._speak_autonomous(session, "Thank you. You are connected to Arbio support. How can I help you today?")
+                await self._apply_voice_consent(session, True)
                 return
             if words & {"no", "nope", "decline", "two", "2", "person", "human"}:
-                session.caller_consented = False
-                self._pause_session_assist(session.call_id)
-                async with self._client() as client:
-                    await self._request_handoff(client, session, "declined_transcription", [])
-                await self._speak_autonomous(
-                    session,
-                    "Transcription is disabled. Connecting you directly to a team member.",
-                    allow_modes=("handoff_pending",),
-                )
+                await self._apply_voice_consent(session, False)
                 return
             await self._speak_autonomous(
                 session,
-                "Please say yes to consent to AI assistance, or say no to connect directly to a person.",
+                "Please press 1 or say yes to consent, or press 2 or say no for a person.",
                 allow_modes=("voice_consent",),
             )
             return
@@ -775,6 +753,73 @@ class VoiceService:
                         )
                     if reply_text and session.external_ws is not None and session.mode == "autonomous":
                         await self._speak_autonomous(session, reply_text)
+
+    async def _verify_voice_code(self, session: VoiceCallSession, code: str) -> None:
+        async with self._client() as client:
+            res = await client.post("/api/internal/voice/phone-code/consume", json={"code": code})
+        if res.status_code == 200:
+            ctx = res.json()
+            session.org_id = ctx["orgId"]
+            session.reservation_id = ctx["reservationId"]
+            session.case_id = ctx.get("caseId")
+            session.inband_digits = ""
+            session.mode = "voice_consent"
+            log.info("Code verified for call=%s reservation=%s", session.call_id, session.reservation_id)
+            await self._speak_autonomous(
+                session,
+                "Reservation verified. Press 1 or say yes to consent to AI transcription and live assistance, or press 2 or say no for a person.",
+                allow_modes=("voice_consent",),
+            )
+            return
+        session.inband_digits = ""
+        await self._speak_autonomous(
+            session,
+            "That six digit code was not valid. Please enter or say your six digit code again, or press zero for a team member.",
+            allow_modes=("voice_verify",),
+        )
+
+    async def _apply_voice_consent(self, session: VoiceCallSession, consented: bool) -> None:
+        session.inband_digits = ""
+        if consented:
+            session.caller_consented = True
+            session.mode = "autonomous"
+            log.info("Consent granted for call=%s", session.call_id)
+            await self._speak_autonomous(session, "Thank you. You are connected to Arbio support. How can I help you today?")
+            return
+        session.caller_consented = False
+        self._pause_session_assist(session.call_id)
+        async with self._client() as client:
+            await self._request_handoff(client, session, "declined_transcription", [])
+        await self._speak_autonomous(
+            session,
+            "Transcription is disabled. Connecting you directly to a team member.",
+            allow_modes=("handoff_pending",),
+        )
+
+    async def _handle_inband_key(self, session: VoiceCallSession, key: str) -> None:
+        if session.mode == "voice_verify":
+            if key == "*":
+                session.inband_digits = ""
+                return
+            if key == "#":
+                if session.inband_digits == "0":
+                    self._pause_session_assist(session.call_id)
+                    async with self._client() as client:
+                        await self._request_handoff(client, session, "unverified_caller", [])
+                    await self._speak_autonomous(session, "Connecting you to a team member. Please stay on the line.", allow_modes=("handoff_pending",))
+                elif len(session.inband_digits) >= 6:
+                    await self._verify_voice_code(session, session.inband_digits[:6])
+                session.inband_digits = ""
+                return
+            if key.isdigit():
+                session.inband_digits += key
+                if len(session.inband_digits) == 6:
+                    await self._verify_voice_code(session, session.inband_digits)
+        elif session.mode == "voice_consent":
+            if key == "1":
+                await self._apply_voice_consent(session, True)
+            elif key == "2":
+                await self._apply_voice_consent(session, False)
 
     async def _speak_autonomous(
         self,
@@ -924,8 +969,8 @@ class VoiceService:
                 else:
                     session.mode = "voice_verify"
                     announcement = (
-                        "I did not receive keypad digits. Please clearly speak your six digit code now, "
-                        "or say zero to speak with a team member."
+                        "Please enter your six digit code on the keypad or speak the six digits now, "
+                        "or press zero for a team member."
                     )
                 media_tok = issue_media_token(call_id=call_id, leg_role="external", leg_uuid=eff_uuid)
                 return JSONResponse(
@@ -1021,6 +1066,9 @@ class VoiceService:
                             if target is not None:
                                 with suppress(Exception):
                                     await target.send_bytes(frame)
+                        if session.mode in ("voice_verify", "voice_consent") and leg_role == "external":
+                            for key in session.dtmf_decoder.feed(frame):
+                                await self._handle_inband_key(session, key)
                         if session.mode in ("voice_verify", "voice_consent", "autonomous", "staff_assist"):
                             speaker = "caller" if leg_role == "external" else "staff"
                             q = session.stt_queues.get(speaker)

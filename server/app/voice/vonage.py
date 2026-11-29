@@ -100,14 +100,14 @@ def ncco_inbound_disclosure(webhook_base: str, leg_token: str) -> list[dict[str,
             "action": "talk",
             "text": (
                 "Welcome to Arbio support. This call uses an automated assistant. "
-                "Enter your six digit code on the keypad, press zero for a person, or stay on the line to speak your code."
+                "Enter your six digit code on the keypad, or press zero for a person."
             ),
             "bargeIn": True,
         },
         {
             "action": "input",
             "type": ["dtmf"],
-            "dtmf": {"maxDigits": 7, "submitOnHash": True, "timeOut": 6},
+            "dtmf": {"maxDigits": 7, "submitOnHash": True, "timeOut": 10},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=code"],
             "eventMethod": "POST",
         },
