@@ -3,7 +3,7 @@ import { z } from 'zod'
 const stamp = z.iso.datetime({ offset: true })
 export const status = z.enum(['open', 'waiting', 'closed'])
 export const workStatus = z.enum(['open', 'waiting', 'done'])
-const message = z.object({ messageId: z.string(), direction: z.string(), text: z.string(), occurredAt: stamp })
+const message = z.object({ messageId: z.string(), direction: z.string(), text: z.string(), occurredAt: stamp, channel: z.literal('phone').nullish() })
 export const guestCase = z.object({
 	caseId: z.string(), status, ownerTeam: z.string(), nextUpdateAt: stamp.nullable(), messages: z.array(message),
 })
@@ -29,6 +29,7 @@ const evidence = z.object({
 const work = z.object({
 	workId: z.string(), incidentId: z.string(), scope: z.enum(['reservation', 'unit', 'building']),
 	scopeId: z.string(), kind: z.string(), ownerTeam: z.string(), status: workStatus, dueAt: stamp, blocking: z.boolean(),
+	detail: z.string().nullish(),
 })
 const communication = z.object({
 	communicationId: z.string(), channel: z.enum(['web', 'phone', 'email']), purpose: z.string(), status: z.string(), updatedAt: stamp,
@@ -83,5 +84,5 @@ export type StaffAction =
 	| { type: 'record_observation'; data: { kind: string; sourceRef: string; summary: string } }
 	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[] } }
 	| { type: 'request_lookup'; data: { callId: string; question: string } }
-	| { type: 'create_work'; data: { kind: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
+	| { type: 'create_work'; data: { kind: string; detail?: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
 	| { type: 'schedule_followup'; data: { dueAt: string; purpose: string } }

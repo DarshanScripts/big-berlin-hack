@@ -610,3 +610,76 @@ def test_inband_dtmf_keypad_verification_over_websocket_audio(deep_env):
             assert voice_service.sessions[call_id].caller_consented is True
 
 
+def test_instant_caller_id_fast_path_and_staff_auto_bridge(deep_env):
+    with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as hook:
+        _login(guest, "guest", S01_RESV)
+        _login(staff, "staff", phone="+491550000999")
+        with transaction(write=True) as db:
+            db.execute(
+                "INSERT OR REPLACE INTO cases_contacts(org, reservation, id, email, phone) VALUES (?,?,?,?,?)",
+                (ORG, S01_RESV, "guest", "guest@example.test", "+4915560798341"),
+            )
+
+        ans_body = json.dumps({"uuid": "leg-fast-1", "from": "4915560798341"}).encode()
+        ans = hook.post(
+            "/webhooks/vonage/answer",
+            content=ans_body,
+            headers={"Authorization": _sign_vonage(ans_body)},
+        )
+        assert ans.status_code == 200
+        ep = next(a for a in ans.json() if a["action"] == "connect")["endpoint"][0]
+        media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
+        call_id = ep["headers"]["x-arbio-call-id"]
+        assert voice_service.sessions[call_id].mode == "autonomous"
+        assert voice_service.sessions[call_id].caller_consented is True
+        assert voice_service.sessions[call_id].reservation_id == S01_RESV
+
+        with hook.websocket_connect(f"/webhooks/vonage/media/{media_tok}", headers={"Sec-WebSocket-Protocol": "WSBRIDGE"}) as ext_ws:
+            ext_ws.send_text(json.dumps({"event": "websocket:connected", "content-type": "audio/l16;rate=16000", **ep["headers"]}))
+            ext_ws.send_text(json.dumps({"event": "transcript", "text": "hello", "isFinal": True}))
+            assert len(ext_ws.receive_bytes()) > 0
+            assert voice_service.sessions[call_id].case_id is None
+
+            ext_ws.send_text(json.dumps({
+                "event": "transcript",
+                "text": "The boiler is showing error F.28 and we need a human agent right now.",
+                "isFinal": True,
+            }))
+            offer = None
+            for _ in range(40):
+                items = staff.get("/api/ops/calls?mode=handoff_pending").json()["items"]
+                offer = next((o for o in items if o["callId"] == call_id), None)
+                if offer:
+                    break
+                time.sleep(0.05)
+            assert offer is not None
+
+            acc = staff.post(
+                f"/api/ops/calls/{call_id}/accept",
+                headers=BROWSER,
+                json={"requestId": "fast-acc-1", "expectedVersion": offer["version"], "allowLiveAssist": True},
+            )
+            assert acc.status_code == 202
+            while asyncio.run(voice_service.process_next_job()):
+                if voice_service.sessions[call_id].staff_leg_token:
+                    break
+            staff_tok = voice_service.sessions[call_id].staff_leg_token
+            assert staff_tok is not None
+
+            timed_out_staff = json.dumps({"uuid": "staff-fast-1", "dtmf": {"digits": "", "timed_out": True}}).encode()
+            r_s = hook.post(
+                f"/webhooks/vonage/input/{staff_tok}?step=staff_accept",
+                content=timed_out_staff,
+                headers={"Authorization": _sign_vonage(timed_out_staff)},
+            )
+            assert r_s.status_code == 200
+            assert any(a.get("action") == "connect" for a in r_s.json())
+
+            decline_staff = json.dumps({"uuid": "staff-fast-2", "dtmf": {"digits": "2"}}).encode()
+            r_d = hook.post(
+                f"/webhooks/vonage/input/{staff_tok}?step=staff_accept",
+                content=decline_staff,
+                headers={"Authorization": _sign_vonage(decline_staff)},
+            )
+            assert r_d.status_code == 200
+            assert r_d.json()[0]["text"] == "Handoff declined."

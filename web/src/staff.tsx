@@ -120,11 +120,12 @@ function CaseRecords({ item }: { item: OpsCase }) {
 				<Sources ids={attempt.evidenceIds} evidence={item.evidence} />
 			</li>)}</ul>
 		</section>
-		<section className="card">
+		<section className="card" id="work-items">
 			<h2>Work items</h2>
 			{item.workItems.length === 0 && <p className="muted">No work assigned.</p>}
 			<ul className="records">{item.workItems.map(work => <li key={work.workId}>
 				<div className="case-link"><strong>{work.kind}</strong><span className={'badge ' + work.status}>{work.status}</span></div>
+				{work.detail && <p>{work.detail}</p>}
 				<p>{work.ownerTeam} · {work.blocking ? 'Blocks closure' : 'Follow-up work'}</p><p className="muted">Due {formatTime(work.dueAt)}</p>
 			</li>)}</ul>
 		</section>
@@ -192,22 +193,33 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		})
 		events.push(...item.messages.map((message): TimelineEvent => ({
 			id: message.messageId, kind: 'message', timestamp: message.occurredAt,
-			title: message.direction === 'inbound' || message.direction === 'guest' ? 'Guest message' : 'Support reply',
+			channel: message.channel === 'phone' ? 'call' : undefined,
+			title: message.channel === 'phone'
+				? message.direction === 'inbound' ? 'Guest phone transcript' : 'Voice assistant reply'
+				: message.direction === 'inbound' || message.direction === 'guest' ? 'Guest message' : 'Support reply',
 			detail: message.text,
 		})))
 		events.push(...item.attempts.map((attempt): TimelineEvent => ({
 			id: attempt.eventId, kind: 'repair', timestamp: attempt.occurredAt, title: attempt.summary, detail: '',
 		})))
-		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email', 'work_ticket', 'auto_text_notification'].includes(source.sourceType))
+		events.push(...item.evidence.filter(source => ['technician_finding', 'guest_confirmation', 'inbound_email', 'auto_text_notification'].includes(source.sourceType))
 			.map((source): TimelineEvent => ({
 				id: source.evidenceId,
-				kind: source.sourceType === 'work_ticket' ? 'repair' : 'update',
-				channel: source.sourceType === 'inbound_email' ? 'gmail' : source.sourceType === 'work_ticket' ? 'repair' : undefined,
+				kind: 'update',
+				channel: source.sourceType === 'inbound_email' ? 'gmail' : undefined,
 				state: source.sourceType === 'guest_confirmation' ? 'completed' : source.sourceType === 'technician_finding' ? 'critical' : 'assigned',
 				timestamp: source.effectiveAt,
 				title: source.sourceType.replaceAll('_', ' '),
 				detail: source.excerpt,
 			})))
+		for (const source of item.evidence.filter(source => source.sourceType === 'work_ticket')) {
+			const work = item.workItems.find(work => work.workId === source.sourceRecordId || work.workId.slice(0, 10) === source.sourceRecordId)
+			events.push({
+				id: source.evidenceId, kind: 'repair', channel: 'repair', state: work?.status === 'done' ? 'completed' : 'assigned',
+				timestamp: source.effectiveAt, title: work?.kind ?? 'Work ticket', snap: work?.kind,
+				detail: work ? [work.detail, work.ownerTeam, 'Due ' + formatTime(work.dueAt)].filter(Boolean).join(' · ') : source.excerpt,
+			})
+		}
 		events.push(...item.communications.map((communication): TimelineEvent => ({
 			id: communication.communicationId,
 			kind: communication.channel === 'phone' ? 'call' : 'update',
@@ -236,18 +248,19 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 
 	async function handleQuickAction(payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number; scope: 'unit' | 'building' }) {
 		if (!item) return
+		const current = await live.refresh()
 		const dueAt = new Date(Date.now() + payload.etaHours * 3600 * 1000).toISOString()
 		if (payload.kind === 'ticket') {
 			await opsApi.action(item.caseId, {
 				requestId: 'qt-' + Date.now(),
-				expectedVersion: item.version,
+				expectedVersion: current.version,
 				type: 'create_work',
-				data: { kind: payload.title, scope: payload.scope, ownerTeam: item.ownerTeam, dueAt, blocking: true },
+				data: { kind: payload.title, detail: payload.detail, scope: payload.scope, ownerTeam: current.ownerTeam, dueAt, blocking: true },
 			})
 		} else {
 			await opsApi.action(item.caseId, {
 				requestId: 'qe-' + Date.now(),
-				expectedVersion: item.version,
+				expectedVersion: current.version,
 				type: 'send_update',
 				data: { channel: 'email', text: `${payload.title}: ${payload.detail}` },
 			})
@@ -264,6 +277,11 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			</div>
 			{item && <CaseFacts item={item} />}
 		</div>
+		{item && <nav className="quick-tabs" aria-label="Case workspace sections">
+			<a className="text-link" href="#guest-conversation">Guest conversation</a>
+			<a className="text-link" href="#timeline-title">Case timeline</a>
+			<a className="text-link" href="#work-items">Work items</a>
+		</nav>}
 		{live.error && <p role="alert">{live.error}</p>}
 		{item ? <CaseTimeline
 			events={events}
@@ -272,12 +290,12 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			title={caseTitle}
 			onIntel={setCaseIntel}
 			onAskCopilot={q => setPromptSeed(q)}
+			primary={<section className="card compact-card" id="guest-conversation" aria-labelledby="guest-conversation-title">
+				<h2 id="guest-conversation-title">Guest conversation</h2>
+				{item.messages.length ? <Conversation messages={item.messages} /> : <p className="muted">No messages yet.</p>}
+			</section>}
 			footer={<div className="case-dock">
 				<div className="case-dock-col">
-					<section className="card compact-card">
-						<h2>Guest conversation</h2>
-						{item.messages.length ? <Conversation messages={item.messages} /> : <p className="muted">No messages yet.</p>}
-					</section>
 					<CaseRecords item={item} />
 				</div>
 				<div className="case-dock-col">
@@ -303,7 +321,8 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
 						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active voice call.</p>}
 					</section>
-					<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />
+					{(call?.mode === 'staff_assist' || callSegments.length > 0 || activeSuggestion) &&
+						<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />}
 					<section className="card compact-card timeline-followup">
 						<h2>Follow-up & verification</h2>
 						<dl className="followup-dl">

@@ -107,7 +107,7 @@ def ncco_inbound_disclosure(webhook_base: str, leg_token: str) -> list[dict[str,
         {
             "action": "input",
             "type": ["dtmf"],
-            "dtmf": {"maxDigits": 7, "submitOnHash": True, "timeOut": 10},
+            "dtmf": {"maxDigits": 7, "submitOnHash": True, "timeOut": 6},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=code"],
             "eventMethod": "POST",
         },
@@ -177,13 +177,13 @@ def ncco_staff_accept_prompt(webhook_base: str, leg_token: str, brief: str) -> l
     return [
         {
             "action": "talk",
-            "text": f"Arbio handoff brief. {safe_brief} Press 1 to accept and join the caller.",
+            "text": f"Arbio handoff brief. {safe_brief} Connecting you now, or press 2 to decline.",
             "bargeIn": True,
         },
         {
             "action": "input",
             "type": ["dtmf"],
-            "dtmf": {"maxDigits": 1, "timeOut": 10},
+            "dtmf": {"maxDigits": 1, "timeOut": 3},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=staff_accept"],
             "eventMethod": "POST",
         },

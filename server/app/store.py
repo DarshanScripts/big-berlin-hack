@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     voice_service_token: str = ""
     voice_case_api_url: str = ""
     enable_voice_worker: bool = False
+    enable_vonage_sip: bool = False
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
+    livekit_sip_host: str = ""
+    livekit_agent_name: str = "bbh-phone-agent"
+    livekit_callback_sip_user: str = ""
+    vonage_api_key: str = ""
+    vonage_api_secret: str = ""
     vonage_application_id: str = ""
     vonage_private_key_path: str = ""
     vonage_voice_number: str = ""

@@ -9,7 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "e2e": "playwright test",
-    "test": "node --test --test-isolation=none tests/*.test.ts"
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

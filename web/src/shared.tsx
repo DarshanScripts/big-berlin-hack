@@ -22,7 +22,11 @@ export function Conversation({ messages }: { messages: GuestCase['messages'] }) 
 			{messages.map(message => {
 				const guest = message.direction === 'inbound' || message.direction === 'guest'
 				return <li key={message.messageId} className={guest ? 'guest-message' : 'support-message'}>
-					<div className="message-meta"><strong>{guest ? 'Guest' : 'Arbio Support'}</strong><time dateTime={message.occurredAt}>{formatTime(message.occurredAt)}</time></div>
+					<div className="message-meta">
+						<strong>{guest ? 'Guest' : message.channel === 'phone' ? 'Arbio Voice Assistant' : 'Arbio Support'}</strong>
+						{message.channel === 'phone' && <span className="muted">Phone call</span>}
+						<time dateTime={message.occurredAt}>{formatTime(message.occurredAt)}</time>
+					</div>
 					<p>{message.text}</p>
 				</li>
 			})}

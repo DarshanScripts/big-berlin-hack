@@ -66,6 +66,7 @@ stop_service() {
 }
 
 if [[ "$operation" == stop ]]; then
+	stop_service worker
 	stop_service web
 	stop_service api
 	exit 0
@@ -84,6 +85,7 @@ case "$mode" in
 esac
 
 if [[ "$operation" == restart ]]; then
+	stop_service worker
 	stop_service web
 	stop_service api
 elif running web || running api; then
@@ -137,16 +139,45 @@ start_service() {
 cleanup_start() {
 	local result=$?
 	if (( result != 0 )); then
+		stop_service worker || true
 		stop_service web || true
 		stop_service api || true
 	fi
 }
 trap cleanup_start EXIT
 
+start_worker() {
+	local dir="$root/integrations/phone-agent" pid identity attempt
+	[[ -f "$dir/pyproject.toml" ]] || return 0
+	[[ -x "$dir/.venv/bin/python" ]] || (cd "$dir" && uv sync --python 3.12 --locked)
+	[[ -x "$dir/.venv/bin/python" ]] || return 0
+	(
+		exec 9>&-
+		cd "$dir"
+		exec setsid .venv/bin/python -m phone_agent.worker start --drain-timeout 0
+	) </dev/null >"$runtime/worker.log" 2>&1 &
+	pid=$!
+	for (( attempt=0; attempt<60; attempt++ )); do
+		if identity="$(process_identity "$pid")"; then
+			printf '%s %s\n' "$pid" "$identity" >"$runtime/worker.pid"
+			if grep -q 'registered worker' "$runtime/worker.log" 2>/dev/null && running worker; then
+				printf 'Started LiveKit phone-agent worker.\n'
+				return 0
+			fi
+		elif ! kill -0 "$pid" 2>/dev/null; then
+			break
+		fi
+		sleep .2
+	done
+	printf 'LiveKit worker did not register yet; see %s/worker.log\n' "$runtime" >&2
+	return 0
+}
+
 vite_args=(--host 127.0.0.1 --port 5173 --strictPort)
 if [[ "$mode" == live ]]; then
 	start_service api "$root/server" "$api_url/openapi.json" env APP_ORIGIN="${APP_ORIGIN:-$web_url}" \
 		.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+	start_worker
 else
 	vite_args+=(--mode fixtures)
 fi

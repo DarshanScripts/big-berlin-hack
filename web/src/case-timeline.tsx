@@ -116,13 +116,13 @@ function annotateEvents(events: TimelineEvent[], intel?: TimelineIntel): Annotat
 				: index === latestCompletedIndex
 					? 'completed-latest'
 					: 'completed-older'
-		const resolvedChannel = intel?.events[event.id]?.channel ?? fallbackChannel(event)
+		const resolvedChannel = event.channel ?? intel?.events[event.id]?.channel ?? fallbackChannel(event)
 		return {
 			...event,
 			resolvedChannel,
 			resolvedSourceLabel: event.sourceLabel ?? channelLabel(resolvedChannel),
 			tone,
-			snap: intel?.events[event.id]?.snap || deriveSnap(event),
+			snap: event.snap || intel?.events[event.id]?.snap || deriveSnap(event),
 		}
 	})
 }
@@ -273,6 +273,7 @@ function useTimelineIntel(
 export function CaseTimeline({
 	events,
 	context,
+	primary,
 	footer,
 	scopeId,
 	title,
@@ -282,6 +283,7 @@ export function CaseTimeline({
 }: {
 	events: TimelineEvent[]
 	context: ReactNode
+	primary?: ReactNode
 	footer?: ReactNode
 	scopeId?: string
 	title?: string
@@ -307,7 +309,12 @@ export function CaseTimeline({
 	useEffect(() => {
 		if (!activeEventId || !subwayRef.current) return
 		const target = subwayRef.current.querySelector<HTMLElement>(`[data-event-id="${CSS.escape(activeEventId)}"]`)
-		target?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+		const viewport = subwayRef.current.closest('.subway-scroll')
+		if (target && viewport) {
+			const node = target.getBoundingClientRect()
+			const left = viewport.scrollLeft + node.left - viewport.getBoundingClientRect().left
+			viewport.scrollTo({ left: left - (viewport.clientWidth - node.width) / 2 })
+		}
 	}, [activeEventId])
 
 	useEffect(() => {
@@ -320,6 +327,7 @@ export function CaseTimeline({
 	return <>
 		<div className="cockpit-grid">
 			<div className="cockpit-left">
+				{primary}
 				<section className="m-sheet plot-sheet" aria-labelledby="timeline-title">
 					<div className="sheet-bar">
 						<div className="sheet-bar-left">
@@ -402,6 +410,7 @@ export function CaseTimeline({
 										className="subway-node"
 										data-event-id={event.id}
 										data-tone={event.tone}
+										aria-label={event.title}
 										aria-pressed={selected}
 										onClick={() => { setSelectedEventId(event.id); setModalEventId(event.id) }}>
 										<span className="subway-ring" data-tone={event.tone}>

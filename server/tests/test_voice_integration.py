@@ -165,7 +165,11 @@ def test_s01_two_phone_handoff_via_shared_voice_contract(live_env) -> None:
             sep = next(a for a in r_s.json() if a["action"] == "connect")["endpoint"][0]
             s_media = sep["uri"].split("/webhooks/vonage/media/")[1]
 
-            with hook.websocket_connect(f"/webhooks/vonage/media/{s_media}", headers=sep["headers"]) as staff_ws:
+            with hook.websocket_connect(
+                f"/webhooks/vonage/media/{s_media}", subprotocols=["WSBRIDGE"]
+            ) as staff_ws:
+                assert staff_ws.accepted_subprotocol == "WSBRIDGE"
+                staff_ws.send_json({"event": "websocket:connected", **sep["headers"]})
                 assert json.loads(ext_ws.receive_text()) == {"action": "clear"}
                 pcm = b"\x11\x22" * 320
                 ext_ws.send_bytes(pcm)

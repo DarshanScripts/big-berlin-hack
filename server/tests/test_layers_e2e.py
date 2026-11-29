@@ -87,8 +87,29 @@ def _login(client: TestClient, role: str, reservation: str | None = None) -> Non
     assert client.post("/api/session/enroll", headers=BROWSER, json={"token": token}).status_code == 204
 
 
+def test_voice_report_defaults_to_a_background_reply(layer_env):
+    with TestClient(app) as client:
+        headers = {"Authorization": f"Bearer {settings.voice_service_token}"}
+        created = client.post("/api/internal/voice/cases", headers=headers, json={
+            "orgId": ORG, "reservationId": S01_RESV, "requestId": "external-voice-report",
+            "issueType": "heating", "text": "The radiators are cold.",
+        })
+        assert created.status_code == 201
+        assert asyncio.run(voice_service.process_next_job()) is True
+        case_id = created.json()["caseId"]
+        case = client.get(f"/api/internal/voice/cases/{case_id}", headers=headers, params={"orgId": ORG})
+        assert [m["direction"] for m in case.json()["messages"]] == ["inbound", "outbound"]
+
+
 def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypatch):
     sent_emails: list[dict] = []
+    spoken_replies: list[str] = []
+
+    async def speak(text):
+        spoken_replies.append(text)
+        yield bytes(640)
+
+    monkeypatch.setattr(voice_service.speech, "synthesize_pcm16k_chunks", speak)
 
     class FakeResp:
         def raise_for_status(self):
@@ -133,12 +154,12 @@ def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypa
         ep = next(a for a in con.json() if a["action"] == "connect")["endpoint"][0]
         media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
 
+        report = "The gas boiler is showing error F.28 and the radiators are cold."
+        followup = "Is the heating work already assigned?"
         with hook.websocket_connect(f"/webhooks/vonage/media/{media_tok}", headers=ep["headers"]) as ws:
-            ws.send_text(json.dumps({
-                "event": "transcript",
-                "text": "The boiler is showing error F.28 and radiators are cold.",
-                "isFinal": True,
-            }))
+            for text in (report, followup):
+                ws.send_json({"event": "transcript", "text": text, "isFinal": True})
+                assert len(ws.receive_bytes()) == 640
             case_id = None
             snap = None
             for _ in range(60):
@@ -146,14 +167,20 @@ def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypa
                 if items:
                     case_id = items[0]["caseId"]
                     snap = staff.get(f"/api/ops/cases/{case_id}").json()
-                    if len(snap["messages"]) >= 2:
+                    if len(snap["messages"]) >= 4:
                         break
                 time.sleep(0.05)
             assert case_id is not None
 
         assert case_id is not None
         snap = staff.get(f"/api/ops/cases/{case_id}").json()
-        assert len(snap["messages"]) >= 2
+        assert [m["direction"] for m in snap["messages"]] == ["inbound", "outbound"] * 2
+        assert [m["text"] for m in snap["messages"][::2]] == [report, followup]
+        assert [m["text"] for m in snap["messages"][1::2]] == spoken_replies
+        assert all(m["channel"] == "phone" for m in snap["messages"])
+        assert "F.28" in spoken_replies[0] and "radiators" in spoken_replies[0]
+        assert "Berlin Property Management" in spoken_replies[0]
+        assert asyncio.run(voice_service.process_next_job()) is False
 
         eta = (now() + timedelta(hours=3)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
         create_ticket = staff.post(
@@ -165,6 +192,7 @@ def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypa
                 "type": "create_work",
                 "data": {
                     "kind": "Emergency boiler electrode replacement",
+                    "detail": "F.28 lockout",
                     "scope": "unit",
                     "ownerTeam": "Berlin Property Management",
                     "dueAt": eta,
@@ -225,7 +253,9 @@ def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypa
         assert processed_phone
 
         final_case = staff.get(f"/api/ops/cases/{case_id}").json()
-        assert any(w["kind"] == "Emergency boiler electrode replacement" and w["dueAt"] == eta for w in final_case["workItems"])
+        ticket = next(w for w in final_case["workItems"] if w["kind"] == "Emergency boiler electrode replacement")
+        assert ticket["dueAt"] == eta and ticket["detail"] == "F.28 lockout"
+        assert any(e["sourceType"] == "work_ticket" and "F.28 lockout" in e["excerpt"] for e in final_case["evidence"])
         assert any(c["channel"] == "email" and c["status"] == "accepted" for c in final_case["communications"])
         assert any(c["channel"] == "phone" for c in final_case["communications"])
 

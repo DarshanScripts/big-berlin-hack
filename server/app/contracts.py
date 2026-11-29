@@ -30,6 +30,7 @@ class Message(Payload):
     direction: Literal["inbound", "outbound"]
     text: str
     occurredAt: AwareDatetime
+    channel: Literal["phone"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CaseSummary(Payload):
@@ -71,6 +72,7 @@ class WorkItem(Payload):
     status: Literal["open", "waiting", "done"]
     dueAt: AwareDatetime
     blocking: bool
+    detail: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Communication(Payload):
@@ -222,6 +224,7 @@ class RequestLookup(Versioned):
 
 class NewWork(Payload):
     kind: Key
+    detail: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     scope: Literal["reservation", "unit", "building"] = "unit"
     ownerTeam: Key
     dueAt: AwareDatetime

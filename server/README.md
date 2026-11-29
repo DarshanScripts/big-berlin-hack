@@ -32,10 +32,11 @@ Share a strong `VOICE_SERVICE_TOKEN` with the teammate over an approved secret c
 | Voice operation | Endpoint |
 | --- | --- |
 | Consume a guest code once | `POST /api/internal/voice/phone-code/consume`, body `{code}`; returns organization, reservation and optional case IDs |
-| Open a case for the verified reservation | `POST /api/internal/voice/cases`, body `{orgId,reservationId,requestId,issueType,text}` |
+| Open a case for the verified reservation | `POST /api/internal/voice/cases`, body `{orgId,reservationId,requestId,issueType,text,replyInCall?}`. Set `replyInCall` when the voice service will speak and record the reply itself. |
+| Record another finalized caller turn | `POST /api/internal/voice/cases/{caseId}/turns`, body `{orgId,reservationId,requestId,text}`. Use one request ID per turn. |
 | Fetch case and current version | `GET /api/internal/voice/cases/{caseId}?orgId=...` |
 | Retrieve and attach scoped evidence | `POST /api/internal/voice/cases/{caseId}/evidence`, body `{orgId,query}`; returns the version to use for a reply |
-| Publish approved guest reply | `POST /api/internal/voice/cases/{caseId}/reply`, body `{orgId,requestId,expectedVersion,text}` |
+| Publish approved guest reply | `POST /api/internal/voice/cases/{caseId}/reply`, body `{orgId,requestId,expectedVersion,text,channel?}`. Use `channel: "phone"` for a spoken reply. |
 | Publish call state, transcript or suggestion | `POST /api/internal/voice/events`, body `{orgId,event}`; see `StaffEvent` schemas in OpenAPI |
 | Claim the next job | `POST /api/internal/voice/jobs/claim` returns a job or null |
 | Resolve a verified number | `GET /api/internal/voice/staff/{staffId}/phone?orgId=...` or `GET /api/internal/voice/cases/{caseId}/contacts/{contactId}?orgId=...` |

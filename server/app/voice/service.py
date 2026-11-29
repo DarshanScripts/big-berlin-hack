@@ -18,7 +18,9 @@ from fastapi.responses import JSONResponse
 from app.store import Problem, new_id, now, settings, transaction
 from app.voice.dtmf import InbandDtmfDecoder
 from app.voice.gradium_adapter import GradiumSpeechAdapter
+from app.voice.livekit_bridge import LiveKitSipBridge
 from app.voice.playbooks import (
+    boiler_fault_reply,
     build_call_suggestion,
     classify_issue,
     draft_autonomous_reply,
@@ -69,6 +71,10 @@ class VoiceCallSession:
     buffer_cleared_count: int = 0
     dtmf_decoder: InbandDtmfDecoder = field(default_factory=InbandDtmfDecoder)
     inband_digits: str = ""
+    transport: str = "ws"
+    livekit_room: str | None = None
+    livekit_bridge_trunk_id: str | None = None
+    livekit_bridge_rule_id: str | None = None
 
 
 log = logging.getLogger(__name__)
@@ -131,11 +137,13 @@ class VoiceService:
         *,
         vonage_client: VonageVoiceClient | None = None,
         speech: GradiumSpeechAdapter | None = None,
+        livekit_bridge: LiveKitSipBridge | None = None,
         enable_llm: bool = True,
     ) -> None:
         self.app = app
         self.vonage = vonage_client or VonageVoiceClient()
         self.speech = speech or GradiumSpeechAdapter()
+        self.livekit = livekit_bridge or LiveKitSipBridge()
         self.enable_llm = enable_llm
         self.sessions: dict[str, VoiceCallSession] = {}
         self.by_leg_token: dict[str, str] = {}
@@ -224,8 +232,13 @@ class VoiceService:
         snapshot = case_resp.json()
         if snapshot.get("replyOwner") != "assistant" or snapshot.get("status") == "closed":
             return
-        inbound_msgs = [m for m in snapshot.get("messages", []) if m.get("direction") == "inbound"]
-        latest_text = inbound_msgs[-1]["text"] if inbound_msgs else ""
+        inbound_msgs = [
+            m for m in snapshot.get("messages", [])
+            if m.get("direction") == "inbound" and m.get("channel") != "phone"
+        ]
+        if not inbound_msgs:
+            return
+        latest_text = inbound_msgs[-1]["text"]
 
         ev_resp = await client.post(
             f"/api/internal/voice/cases/{case_id}/evidence",
@@ -299,12 +312,38 @@ class VoiceService:
         staff_token = secrets.token_urlsafe(18)
         session.staff_leg_token = staff_token
         self.by_leg_token[staff_token] = call_id
-        ncco = ncco_staff_accept_prompt(settings.public_webhook_base_url, staff_token, session.summary)
-        result = await self.vonage.create_outbound_call(
-            to_number=staff_phone,
-            leg_token=staff_token,
-            ncco=ncco,
-        )
+        if session.livekit_room and self.livekit.is_configured:
+            route = await self.livekit.create_direct_room_bridge(
+                room_name=session.livekit_room,
+                allowed_caller=settings.vonage_voice_number,
+            )
+            session.livekit_bridge_trunk_id = route["trunkId"]
+            session.livekit_bridge_rule_id = route["ruleId"]
+            await self.livekit.send_room_control(
+                session.livekit_room,
+                {
+                    "type": "staff_accepting",
+                    "callId": call_id,
+                    "staffId": staff_id,
+                    "allowLiveAssist": allow_live,
+                    "version": session.version,
+                },
+            )
+            brief = (session.summary or "Verified guest waiting for handoff.")[:240]
+            event_url = f"{settings.public_webhook_base_url.rstrip('/')}/webhooks/vonage/events/{staff_token}"
+            result = await self.livekit.place_vonage_sip_call(
+                to_number=staff_phone,
+                sip_uri=route["sipUri"],
+                announcement=f"Arbio handoff brief. {brief} Connecting you to the caller now.",
+                event_url=event_url,
+            )
+        else:
+            ncco = ncco_staff_accept_prompt(settings.public_webhook_base_url, staff_token, session.summary)
+            result = await self.vonage.create_outbound_call(
+                to_number=staff_phone,
+                leg_token=staff_token,
+                ncco=ncco,
+            )
         if result.get("providerId"):
             session.staff_leg_uuid = str(result["providerId"])
             self.by_leg_uuid[session.staff_leg_uuid] = call_id
@@ -355,15 +394,43 @@ class VoiceService:
             outbound_job_id=job_id,
             outbound_purpose=purpose,
             outbound_message=message,
+            transport="livekit" if self.livekit.is_configured else "ws",
         )
         self.sessions[call_id] = session
         self.by_leg_token[leg_token] = call_id
-        ncco = ncco_outbound_disclosure(settings.public_webhook_base_url, leg_token, purpose)
-        result = await self.vonage.create_outbound_call(
-            to_number=to_number,
-            leg_token=leg_token,
-            ncco=ncco,
-        )
+        if self.livekit.is_configured:
+            meta = json.dumps(
+                {
+                    "mode": "outbound_case",
+                    "callId": call_id,
+                    "jobId": job_id,
+                    "orgId": org_id,
+                    "caseId": case_id,
+                    "contactId": contact_id,
+                    "purpose": purpose,
+                    "message": message,
+                },
+                separators=(",", ":"),
+            )
+            route = await self.livekit.create_outbound_session_route(
+                metadata_json=meta,
+                allowed_caller=settings.vonage_voice_number,
+            )
+            session.livekit_bridge_trunk_id = route["trunkId"]
+            session.livekit_bridge_rule_id = route["ruleId"]
+            event_url = f"{settings.public_webhook_base_url.rstrip('/')}/webhooks/vonage/events/{leg_token}"
+            result = await self.livekit.place_vonage_sip_call(
+                to_number=to_number,
+                sip_uri=route["sipUri"],
+                event_url=event_url,
+            )
+        else:
+            ncco = ncco_outbound_disclosure(settings.public_webhook_base_url, leg_token, purpose)
+            result = await self.vonage.create_outbound_call(
+                to_number=to_number,
+                leg_token=leg_token,
+                ncco=ncco,
+            )
         provider_id = result.get("providerId")
         if provider_id:
             session.external_leg_uuid = str(provider_id)
@@ -560,6 +627,111 @@ class VoiceService:
             if not task.done():
                 task.cancel()
             session.stt_tasks.pop(speaker, None)
+        if session.livekit_room and self.livekit.has_room_api:
+            with suppress(RuntimeError):
+                asyncio.get_running_loop().create_task(
+                    self.livekit.send_room_control(
+                        session.livekit_room,
+                        {"type": "pause_assist", "callId": call_id},
+                    )
+                )
+
+    def register_livekit_call(
+        self,
+        *,
+        call_id: str,
+        livekit_room: str,
+        org_id: str,
+        reservation_id: str | None = None,
+        case_id: str | None = None,
+        mode: str = "autonomous",
+        caller_consented: bool = True,
+        summary: str | None = None,
+        evidence_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        session = self.sessions.get(call_id)
+        if session is None:
+            session = VoiceCallSession(
+                call_id=call_id,
+                org_id=org_id,
+                case_id=case_id,
+                reservation_id=reservation_id,
+                mode=mode,
+                caller_consented=caller_consented,
+                transport="livekit",
+                livekit_room=livekit_room,
+            )
+            self.sessions[call_id] = session
+        else:
+            session.org_id = org_id or session.org_id
+            session.livekit_room = livekit_room or session.livekit_room
+            session.transport = "livekit"
+            if reservation_id is not None:
+                session.reservation_id = reservation_id
+            if case_id is not None:
+                session.case_id = case_id
+            session.mode = mode
+            session.caller_consented = caller_consented
+        if summary:
+            session.summary = summary
+        if evidence_ids is not None:
+            session.evidence_ids = list(evidence_ids)
+        if session.mode == "handoff_pending" and session.case_id is None:
+            self._save_unlinked_call(
+                session,
+                {
+                    "callId": session.call_id,
+                    "caseId": None,
+                    "mode": "handoff_pending",
+                    "version": session.version,
+                    "state": None,
+                    "terminalReason": None,
+                    "summary": session.summary,
+                    "evidenceIds": session.evidence_ids,
+                },
+            )
+        return self.get_call_control_state(call_id)
+
+    def get_call_control_state(self, call_id: str) -> dict[str, Any]:
+        session = self.sessions.get(call_id)
+        if session is None:
+            return {"found": False, "callId": call_id}
+        return {
+            "found": True,
+            "callId": session.call_id,
+            "orgId": session.org_id,
+            "caseId": session.case_id,
+            "reservationId": session.reservation_id,
+            "mode": session.mode,
+            "version": session.version,
+            "callerConsented": session.caller_consented,
+            "allowLiveAssist": session.staff_allow_live_assist,
+            "livekitRoom": session.livekit_room,
+            "staffDialed": bool(session.staff_leg_token or session.staff_leg_uuid),
+        }
+
+    async def trigger_live_suggestion(
+        self,
+        *,
+        org_id: str,
+        case_id: str,
+        call_id: str,
+        question: str,
+        segment_id: str | None = None,
+    ) -> None:
+        async with self._client() as client:
+            await self._publish_suggestion(client, org_id, case_id, call_id, question, segment_id)
+
+    async def cleanup_livekit_call(self, call_id: str) -> None:
+        session = self.sessions.get(call_id)
+        if session is None:
+            return
+        trunk_id = session.livekit_bridge_trunk_id
+        rule_id = session.livekit_bridge_rule_id
+        session.livekit_bridge_trunk_id = None
+        session.livekit_bridge_rule_id = None
+        if trunk_id or rule_id:
+            await self.livekit.cleanup_route(trunk_id=trunk_id, rule_id=rule_id)
 
     async def _cutover_to_staff(self, session: VoiceCallSession) -> None:
         target_mode = (
@@ -723,7 +895,23 @@ class VoiceService:
                 return
 
             if session.mode == "autonomous" and is_final and speaker == "caller":
-                if session.case_id is None and session.reservation_id:
+                if not session.reservation_id:
+                    return
+                lower_utterance = redacted.lower()
+                if any(p in lower_utterance for p in ("no transcription", "disable transcription", "decline transcription", "stop transcribing")):
+                    await self._apply_voice_consent(session, False)
+                    return
+                utterance_words = re.findall(r"[a-z0-9]+", lower_utterance)
+                if session.case_id is None and utterance_words and len(utterance_words) <= 3 and set(utterance_words).issubset(
+                    {"yes", "yeah", "yep", "ok", "okay", "hi", "hello", "hey", "um", "uh", "thanks", "thank", "you"}
+                ):
+                    await self._speak_autonomous(
+                        session,
+                        "Hi, I am listening. How can I help you with your stay today?",
+                        wait=False,
+                    )
+                    return
+                if session.case_id is None:
                     created = await client.post(
                         "/api/internal/voice/cases",
                         json={
@@ -732,10 +920,26 @@ class VoiceService:
                             "requestId": f"voice-open-{session.call_id}",
                             "issueType": classify_issue(redacted),
                             "text": redacted,
+                            "replyInCall": True,
                         },
                     )
-                    if created.status_code == 201:
-                        session.case_id = created.json()["caseId"]
+                    if created.status_code != 201:
+                        log.warning("Phone report could not be saved (%s)", created.status_code)
+                        return
+                    session.case_id = created.json()["caseId"]
+                else:
+                    recorded = await client.post(
+                        f"/api/internal/voice/cases/{session.case_id}/turns",
+                        json={
+                            "orgId": session.org_id,
+                            "reservationId": session.reservation_id,
+                            "requestId": f"voice-turn-{seg_id}",
+                            "text": redacted,
+                        },
+                    )
+                    if recorded.status_code != 202:
+                        log.warning("Phone transcript could not be saved (%s)", recorded.status_code)
+                        return
 
                 if session.case_id:
                     case_resp = await client.get(
@@ -745,42 +949,49 @@ class VoiceService:
                     if case_resp.status_code != 200:
                         return
                     snapshot = case_resp.json()
+                    if (snapshot["replyOwner"] != "assistant" or snapshot["status"] == "closed"
+                            or session.external_ws is None):
+                        return
                     version = snapshot["version"]
-                    evidence = list(snapshot.get("evidence", []))
-                    try:
-                        ev_resp = await client.post(
-                            f"/api/internal/voice/cases/{session.case_id}/evidence",
-                            json={"orgId": session.org_id, "query": redacted},
+                    reply_text = boiler_fault_reply(snapshot, redacted)
+                    handoff_reason = None
+                    cited: list[str] = []
+                    if reply_text is None:
+                        evidence = list(snapshot.get("evidence", []))
+                        try:
+                            ev_resp = await client.post(
+                                f"/api/internal/voice/cases/{session.case_id}/evidence",
+                                json={"orgId": session.org_id, "query": redacted},
+                            )
+                            if ev_resp.status_code == 200:
+                                ev_body = ev_resp.json()
+                                version = ev_body["version"]
+                                known_ids = {e["evidenceId"] for e in evidence}
+                                evidence.extend(item for item in ev_body["evidence"] if item["evidenceId"] not in known_ids)
+                        except Exception as exc:
+                            log.warning("Voice evidence lookup fallback call=%s err=%s", session.call_id, exc)
+                        reply_text, handoff_reason, cited = await asyncio.to_thread(
+                            draft_autonomous_reply,
+                            case_snapshot=snapshot,
+                            evidence=evidence,
+                            latest_guest_text=redacted,
+                            enable_llm=self.enable_llm,
                         )
-                        if ev_resp.status_code == 200:
-                            ev_body = ev_resp.json()
-                            version = ev_body.get("version", version)
-                            known_ids = {e["evidenceId"] for e in evidence}
-                            for item in ev_body.get("evidence", []):
-                                if item["evidenceId"] not in known_ids:
-                                    evidence.append(item)
-                    except Exception as exc:
-                        log.warning("Voice evidence lookup fallback call=%s err=%s", session.call_id, exc)
-                    reply_text, handoff_reason, cited = await asyncio.to_thread(
-                        draft_autonomous_reply,
-                        case_snapshot=snapshot,
-                        evidence=evidence,
-                        latest_guest_text=redacted,
-                        enable_llm=self.enable_llm,
-                    )
                     if handoff_reason:
                         await self._request_handoff(client, session, handoff_reason, cited)
                         if reply_text and session.external_ws is not None and self.speech.is_configured:
                             await self._speak_autonomous(session, reply_text, allow_modes=("handoff_pending",), wait=False)
                     else:
+                        reply = {
+                            "orgId": session.org_id,
+                            "requestId": f"voice-reply-{seg_id}",
+                            "expectedVersion": version,
+                            "text": reply_text,
+                            "channel": "phone",
+                        }
                         reply_resp = await client.post(
                             f"/api/internal/voice/cases/{session.case_id}/reply",
-                            json={
-                                "orgId": session.org_id,
-                                "requestId": f"voice-reply-{seg_id}",
-                                "expectedVersion": version,
-                                "text": reply_text,
-                            },
+                            json=reply,
                         )
                         if reply_resp.status_code == 409:
                             fresh = await client.get(
@@ -788,17 +999,15 @@ class VoiceService:
                                 params={"orgId": session.org_id},
                             )
                             if fresh.status_code == 200:
-                                await client.post(
+                                reply["expectedVersion"] = fresh.json()["version"]
+                                reply_resp = await client.post(
                                     f"/api/internal/voice/cases/{session.case_id}/reply",
-                                    json={
-                                        "orgId": session.org_id,
-                                        "requestId": f"voice-reply-{seg_id}-r1",
-                                        "expectedVersion": fresh.json()["version"],
-                                        "text": reply_text,
-                                    },
+                                    json=reply,
                                 )
-                        if reply_text and session.external_ws is not None and session.mode == "autonomous":
+                        if reply_resp.is_success and session.mode == "autonomous":
                             await self._speak_autonomous(session, reply_text, wait=False)
+                        elif not reply_resp.is_success:
+                            log.warning("Phone reply could not be saved (%s)", reply_resp.status_code)
 
     async def _verify_voice_code(self, session: VoiceCallSession, code: str) -> None:
         async with self._client() as client:
@@ -919,6 +1128,43 @@ class VoiceService:
                 (session.call_id, session.org_id, json.dumps(call_data), now().isoformat()),
             )
 
+    @staticmethod
+    def _match_verified_caller(caller_from: str) -> tuple[str, str, str | None] | None:
+        digits = re.sub(r"\D+", "", caller_from or "")
+        if len(digits) < 7:
+            return None
+        tail = digits[-10:]
+        current_iso = now().isoformat()
+        with transaction() as db:
+            rows = db.execute(
+                "SELECT org, reservation, phone FROM cases_contacts WHERE id='guest' AND phone IS NOT NULL"
+            ).fetchall()
+            matches: list[tuple[str, str]] = []
+            for row in rows:
+                phone_digits = re.sub(r"\D+", "", str(row["phone"] or ""))
+                if phone_digits and (phone_digits == digits or phone_digits.endswith(tail) or digits.endswith(phone_digits[-10:])):
+                    matches.append((str(row["org"]), str(row["reservation"])))
+            if not matches:
+                return None
+            resv_ids = [r for _, r in matches]
+            placeholders = ",".join("?" for _ in resv_ids)
+            code_row = db.execute(
+                f"SELECT org, reservation, case_id FROM codes WHERE reservation IN ({placeholders}) AND expires > ? ORDER BY expires DESC LIMIT 1",
+                (*resv_ids, current_iso),
+            ).fetchone()
+            if code_row:
+                return str(code_row["org"]), str(code_row["reservation"]), code_row["case_id"]
+            sess_row = db.execute(
+                f"""SELECT i.org, i.reservation FROM credentials c
+                    JOIN identities i ON i.id = c.identity
+                    WHERE i.role = 'guest' AND i.reservation IN ({placeholders}) AND c.expires > ?
+                    ORDER BY c.expires DESC LIMIT 1""",
+                (*resv_ids, current_iso),
+            ).fetchone()
+            if sess_row:
+                return str(sess_row["org"]), str(sess_row["reservation"]), None
+            return matches[-1][0], matches[-1][1], None
+
     def build_router(self) -> APIRouter:
         router = APIRouter(prefix="/webhooks/vonage", tags=["vonage"])
 
@@ -932,6 +1178,40 @@ class VoiceService:
             leg_uuid = str(payload.get("uuid") or f"leg-{new_id()[:10]}")
             call_id = f"call-{new_id()[:10]}"
             leg_token = secrets.token_urlsafe(18)
+            caller_from = str(payload.get("from") or "").strip()
+
+            matched = self._match_verified_caller(caller_from)
+            if matched is not None:
+                org_id, reservation_id, matched_case_id = matched
+                session = VoiceCallSession(
+                    call_id=call_id,
+                    org_id=org_id,
+                    reservation_id=reservation_id,
+                    case_id=matched_case_id,
+                    mode="autonomous",
+                    caller_consented=True,
+                    external_leg_uuid=leg_uuid,
+                    external_leg_token=leg_token,
+                )
+                self.sessions[call_id] = session
+                self.by_leg_token[leg_token] = call_id
+                self.by_leg_uuid[leg_uuid] = call_id
+                media_tok = issue_media_token(call_id=call_id, leg_role="external", leg_uuid=leg_uuid)
+                log.info("Fast-path caller matched call=%s reservation=%s", call_id, reservation_id)
+                return JSONResponse(
+                    ncco_connect_websocket(
+                        wss_base=self._wss_base(),
+                        media_token=media_tok,
+                        signature_secret=settings.vonage_webhook_signature_secret,
+                        call_id=call_id,
+                        leg_role="external",
+                        leg_uuid=leg_uuid,
+                        announcement=(
+                            "Welcome to Arbio support. This call uses an automated assistant with live transcription. "
+                            "How can I help you today?"
+                        ),
+                    )
+                )
 
             with transaction() as db:
                 row = db.execute("SELECT org FROM reservations LIMIT 1").fetchone()
@@ -970,7 +1250,7 @@ class VoiceService:
             digits = _extract_input_digits(payload, allow_yes_no=(step != "code" or is_staff_leg))
 
             if step == "staff_accept" or is_staff_leg:
-                if digits == "1":
+                if digits != "2":
                     eff_uuid = leg_uuid or session.staff_leg_uuid or f"sleg-{new_id()[:8]}"
                     session.staff_leg_uuid = eff_uuid
                     self.by_leg_uuid[eff_uuid] = call_id
@@ -1175,6 +1455,13 @@ class VoiceService:
             finally:
                 if leg_role == "external":
                     session.external_ws = None
+                    queue = session.stt_queues.get("caller")
+                    speech_task = session.stt_tasks.get("caller")
+                    if session.mode == "autonomous" and queue is not None and speech_task and not speech_task.done():
+                        with suppress(TimeoutError):
+                            async with asyncio.timeout(2):
+                                await queue.put(None)
+                                await asyncio.shield(speech_task)
                 else:
                     session.staff_ws = None
                 if session.external_ws is None and session.staff_ws is None:
@@ -1236,6 +1523,9 @@ class VoiceService:
                                     "providerId": leg_uuid or None,
                                 },
                             )
+                    await self.cleanup_livekit_call(session.call_id)
+                elif status == "completed":
+                    await self.cleanup_livekit_call(session.call_id)
                 elif status == "answered" and session.outbound_job_id:
                     async with self._client() as client:
                         await client.post(

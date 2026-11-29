@@ -14,7 +14,10 @@ export function heatingCase(): OpsCase {
 	return {
 		caseId: 'case-s01', status: 'open', ownerTeam: 'Guest Communication', nextUpdateAt: next(),
 		version: 4, replyOwner: 'assistant',
-		messages: [{ messageId: 's01-report', direction: 'inbound', text: 'The heating stopped again after the technician left.', occurredAt: now() }],
+		messages: [
+			{ messageId: 's01-report', direction: 'inbound', channel: 'phone', text: 'The gas boiler is showing error F.28 and the radiators are cold.', occurredAt: now() },
+			{ messageId: 's01-reply', direction: 'outbound', channel: 'phone', text: 'I recorded the F.28 fault. Berlin Property Management has an open heating repair.', occurredAt: now() },
+		],
 		attempts: [{ eventId: 's01-reset', summary: 'Technician reset the heater on the prior visit.', occurredAt: now(), evidenceIds: [evidence.evidenceId] }],
 		evidence: [evidence],
 		workItems: [{

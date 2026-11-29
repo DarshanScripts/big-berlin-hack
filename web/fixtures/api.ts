@@ -156,6 +156,26 @@ export function createFixtureApi() {
 		switch (type) {
 			case 'take_over': item.replyOwner = 'staff'; break
 			case 'request_lookup': suggest(item, null); break
+			case 'create_work': {
+				if (!('kind' in payload && typeof payload.kind === 'string' &&
+					'dueAt' in payload && typeof payload.dueAt === 'string' &&
+					'scope' in payload && (payload.scope === 'unit' || payload.scope === 'building'))) {
+					return failure(422, 'Supply a title, scope and due time.')
+				}
+				const workId = id()
+				const scopeId = item.workItems[0]?.scopeId ?? item.caseId
+				const detail = 'detail' in payload && typeof payload.detail === 'string' ? payload.detail : undefined
+				item.workItems.push({
+					workId, incidentId: item.caseId, scope: payload.scope, scopeId,
+					kind: payload.kind, detail, ownerTeam: item.ownerTeam, status: 'open', dueAt: payload.dueAt, blocking: true,
+				})
+				item.evidence.push({
+					evidenceId: id(), sourceType: 'work_ticket', sourceRecordId: workId, scope: payload.scope, scopeId,
+					effectiveAt: now(), excerpt: [payload.kind, detail].filter(Boolean).join(' · '), visibility: 'staff',
+				})
+				item.nextUpdateAt = payload.dueAt
+				break
+			}
 			case 'record_observation':
 				if ('summary' in payload && typeof payload.summary === 'string') item.evidence.push({
 					evidenceId: id(), sourceType: 'staff observation', sourceRecordId: 'sourceRef' in payload ? String(payload.sourceRef) : id(),

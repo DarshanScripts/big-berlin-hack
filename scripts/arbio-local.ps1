@@ -158,6 +158,7 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
 }
 
 if ($Operation -eq "stop") {
+    Stop-ServiceProc "worker"
     Stop-ServiceProc "web"
     Stop-ServiceProc "api"
     Stop-ServiceProc "ngrok"
@@ -176,6 +177,7 @@ $PyExe = Join-Path $Root "server\.venv\Scripts\python.exe"
 $env:APP_ORIGIN = if ($env:APP_ORIGIN) { $env:APP_ORIGIN } else { $WebUrl }
 
 if ($Operation -eq "restart") {
+    Stop-ServiceProc "worker"
     Stop-ServiceProc "web"
     Stop-ServiceProc "api"
     Start-Sleep -Milliseconds 400
@@ -234,6 +236,33 @@ if ($Mode -eq "live") {
         Pop-Location
     }
     Start-ServiceProc "api" (Join-Path $Root "server") $PyExe @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000") "$ApiUrl/openapi.json"
+    $WorkerDir = Join-Path $Root "integrations\phone-agent"
+    $WorkerPy = Join-Path $WorkerDir ".venv\Scripts\python.exe"
+    if (Test-Path (Join-Path $WorkerDir "pyproject.toml")) {
+        if (-not (Test-Path $WorkerPy)) {
+            Push-Location $WorkerDir
+            uv sync --python 3.12 --locked | Out-Null
+            Pop-Location
+        }
+        if (Test-Path $WorkerPy) {
+            $WOut = Join-Path $Runtime "worker.log"
+            $WErr = Join-Path $Runtime "worker.err.log"
+            $WProc = Start-Process -FilePath $WorkerPy -ArgumentList @("-m", "phone_agent.worker", "start", "--drain-timeout", "0") -WorkingDirectory $WorkerDir -RedirectStandardOutput $WOut -RedirectStandardError $WErr -WindowStyle Hidden -PassThru
+            Set-Content -Path (Join-Path $Runtime "worker.pid") -Value $WProc.Id
+            for ($w = 0; $w -lt 40; $w++) {
+                if ($WProc.HasExited) { break }
+                if ((Test-Path $WErr) -and (Select-String -Path $WErr -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
+                    Write-Output "Started LiveKit phone-agent worker (PID $($WProc.Id))."
+                    break
+                }
+                if ((Test-Path $WOut) -and (Select-String -Path $WOut -Pattern "registered worker" -Quiet -ErrorAction SilentlyContinue)) {
+                    Write-Output "Started LiveKit phone-agent worker (PID $($WProc.Id))."
+                    break
+                }
+                Start-Sleep -Milliseconds 250
+            }
+        }
+    }
 } else {
     $ViteArgs += @("--mode", "fixtures")
 }

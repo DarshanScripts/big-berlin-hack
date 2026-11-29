@@ -12,6 +12,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import Field
 
 from . import contracts as c, outreach
 from .intelligence import (
@@ -177,8 +178,9 @@ def public(item):
     return {key: item[key] for key in c.GuestCase.model_fields}
 
 
-def message(text, direction):
-    return {"messageId": new_id(), "direction": direction, "text": text, "occurredAt": now().isoformat()}
+def message(text, direction, *, channel=None):
+    return {"messageId": new_id(), "direction": direction, "text": text, "occurredAt": now().isoformat(),
+            "channel": channel}
 
 
 def evidence_for(db, user, unit):
@@ -210,7 +212,7 @@ def create_case(body: c.GuestReport, request: Request, user=Depends(guest)):
     return create_report(body, user)
 
 
-def create_report(body, user):
+def create_report(body, user, *, channel=None, reply_in_call=False):
     with transaction(write=True) as db:
         def create():
             reservation = db.execute("SELECT unit FROM reservations WHERE id=? AND org=?",
@@ -228,7 +230,7 @@ def create_report(body, user):
                         for entry in evidence if entry["sourceType"] == "repair"
                         and any(term in entry["excerpt"].lower() for term in terms)]
             item = dict(caseId=case_id, status="open", ownerTeam=TEAM, replyOwner="assistant",
-                        version=1, nextUpdateAt=next_update, messages=[message(body.text, "inbound")],
+                        version=1, nextUpdateAt=next_update, messages=[message(body.text, "inbound", channel=channel)],
                         attempts=attempts, evidence=evidence, workItems=[], communications=[],
                         activeCall=None, latestSuggestion=None)
             if body.issueType != "other":
@@ -240,7 +242,8 @@ def create_report(body, user):
             db.execute("INSERT INTO cases VALUES (?,?,?,?,?,?)",
                        (case_id, user["org"], user["reservation"], unit, playbook, encode(item)))
             event_id = append_event(db, case_id, "case.updated", {"reason": "guest_report", "version": 1}, "guest")
-            enqueue(db, "assistant_turn", case_id, {"eventId": event_id, "version": 1})
+            if not reply_in_call:
+                enqueue(db, "assistant_turn", case_id, {"eventId": event_id, "version": 1})
             return public(item)
 
         return replay(db, user["id"], "report", body, create)
@@ -439,6 +442,7 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     scope=data.scope,
                     scopeId=scope_id,
                     kind=data.kind,
+                    detail=data.detail,
                     ownerTeam=data.ownerTeam,
                     status="open",
                     dueAt=data.dueAt.isoformat(),
@@ -449,11 +453,11 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                 item["evidence"].append(dict(
                     evidenceId=f"ticket-{work_id[:10]}",
                     sourceType="work_ticket",
-                    sourceRecordId=work_id[:10],
+                    sourceRecordId=work_id,
                     scope=data.scope,
                     scopeId=scope_id,
                     effectiveAt=now().isoformat(),
-                    excerpt=f"Ticket created: {data.kind} ({data.ownerTeam}) · ETA {data.dueAt.isoformat()}",
+                    excerpt=" · ".join(filter(None, (data.kind, data.detail, data.ownerTeam, f"ETA {data.dueAt.isoformat()}"))),
                     visibility="staff",
                 ))
                 if data.scope == "building":
@@ -1112,6 +1116,7 @@ class VoiceReply(c.Payload):
     requestId: c.Key
     expectedVersion: int
     text: c.Text
+    channel: Literal["phone"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @app.post("/api/internal/voice/cases/{case_id}/reply", response_model=c.TurnReceipt, dependencies=[Depends(voice)])
@@ -1122,10 +1127,30 @@ def voice_reply(case_id: str, body: VoiceReply):
         def apply():
             if item["version"] != body.expectedVersion or item["replyOwner"] != "assistant" or item["status"] == "closed":
                 raise Problem(409, "stale_case", "The assistant is no longer authorized to send this reply.")
-            item["messages"].append(message(body.text, "outbound"))
+            item["messages"].append(message(body.text, "outbound", channel=body.channel))
             return dict(eventId=save_case(db, item, "assistant_reply", "guest"), caseId=case_id)
 
         return replay(db, f"voice:{body.orgId}", f"reply:{case_id}", body, apply)
+
+
+class VoiceTurn(c.GuestTurn):
+    orgId: str
+    reservationId: str
+
+
+@app.post("/api/internal/voice/cases/{case_id}/turns", response_model=c.TurnReceipt,
+          status_code=202, dependencies=[Depends(voice)])
+def voice_turn(case_id: str, body: VoiceTurn):
+    with transaction(write=True) as db:
+        _, item = case_record(db, case_id, {
+            "org": body.orgId, "reservation": body.reservationId, "role": "guest",
+        })
+
+        def apply():
+            item["messages"].append(message(body.text, "inbound", channel="phone"))
+            return dict(eventId=save_case(db, item, "phone_message", "guest"), caseId=case_id)
+
+        return replay(db, f"voice:{body.orgId}", f"phone_turn:{case_id}", body, apply)
 
 
 class VoiceJobResult(c.Payload):
@@ -1263,6 +1288,7 @@ def search_case_evidence(case_id: str, body: EvidenceQuery):
 class VoiceReport(c.GuestReport):
     orgId: str
     reservationId: str
+    replyInCall: bool = False
 
 
 @app.post("/api/internal/voice/cases", response_model=c.GuestCase, status_code=201, dependencies=[Depends(voice)])
@@ -1270,7 +1296,7 @@ def voice_report(body: VoiceReport):
     report = c.GuestReport(requestId=body.requestId, text=body.text, issueType=body.issueType)
     return create_report(report, {
         "id": f"voice:{body.orgId}:{body.reservationId}", "org": body.orgId, "reservation": body.reservationId,
-    })
+    }, channel="phone" if body.replyInCall else None, reply_in_call=body.replyInCall)
 
 
 @app.get("/api/internal/voice/staff/{staff_id}/phone", dependencies=[Depends(voice)])
@@ -1316,4 +1342,123 @@ def phone_progress(job_id: str, body: PhoneProgress):
             return {}
 
         replay(db, f"voice:{body.orgId}", f"phone_progress:{job_id}", body, apply)
+    return Response(status_code=204)
+
+
+class CallerResolveRequest(c.Payload):
+    callerPhone: str = ""
+
+
+class RegisterLiveKitCallRequest(c.Payload):
+    callId: c.Key
+    livekitRoom: str
+    orgId: str
+    reservationId: str | None = None
+    caseId: str | None = None
+    mode: str = "autonomous"
+    callerConsented: bool = True
+    summary: str | None = None
+    evidenceIds: list[str] | None = None
+
+
+class SuggestCallRequest(c.Payload):
+    orgId: str
+    caseId: str
+    question: c.Text
+    segmentId: str | None = None
+
+
+@app.post("/api/internal/voice/caller/resolve", dependencies=[Depends(voice)])
+def resolve_voice_caller(body: CallerResolveRequest):
+    matched = voice_service._match_verified_caller(body.callerPhone)
+    if matched is None:
+        with transaction() as db:
+            row = db.execute("SELECT org FROM reservations LIMIT 1").fetchone()
+        return {
+            "matched": False,
+            "orgId": row["org"] if row else "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f",
+            "reservationId": None,
+            "caseId": None,
+            "unitId": None,
+            "unitName": None,
+            "facts": [],
+        }
+    org_id, reservation_id, case_id = matched
+    with transaction() as db:
+        res_row = db.execute(
+            "SELECT unit, data FROM reservations WHERE id=? AND org=?",
+            (reservation_id, org_id),
+        ).fetchone()
+        unit_id = res_row["unit"] if res_row else None
+        unit_name = None
+        facts: list[dict] = []
+        if unit_id:
+            urow = db.execute(
+                "SELECT data FROM source_records WHERE org=? AND kind='units' AND id=?",
+                (org_id, unit_id),
+            ).fetchone()
+            if urow:
+                udata = json.loads(urow["data"])
+                unit_name = udata.get("name") or udata.get("title") or unit_id
+            erows = db.execute(
+                "SELECT id, kind, effective_at, data FROM source_records WHERE org=? AND unit=? AND kind IN ('equipment','repair','smart_lock') ORDER BY effective_at DESC LIMIT 12",
+                (org_id, unit_id),
+            ).fetchall()
+            for r in erows:
+                d = json.loads(r["data"])
+                summary = d.get("description") or d.get("name") or d.get("title") or d.get("model") or str(d)[:160]
+                if r["kind"] == "repair" and d.get("status"):
+                    summary = f"{summary} (status: {d['status']})"
+                facts.append({
+                    "evidenceId": f"{r['kind']}-{r['id']}",
+                    "sourceType": r["kind"],
+                    "effectiveAt": r["effective_at"],
+                    "excerpt": str(summary)[:240],
+                })
+    return {
+        "matched": True,
+        "orgId": org_id,
+        "reservationId": reservation_id,
+        "caseId": case_id,
+        "unitId": unit_id,
+        "unitName": unit_name,
+        "facts": facts,
+    }
+
+
+@app.post("/api/internal/voice/calls/register", dependencies=[Depends(voice)])
+def register_livekit_call(body: RegisterLiveKitCallRequest):
+    return voice_service.register_livekit_call(
+        call_id=body.callId,
+        livekit_room=body.livekitRoom,
+        org_id=body.orgId,
+        reservation_id=body.reservationId,
+        case_id=body.caseId,
+        mode=body.mode,
+        caller_consented=body.callerConsented,
+        summary=body.summary,
+        evidence_ids=body.evidenceIds,
+    )
+
+
+@app.get("/api/internal/voice/calls/{call_id}/state", dependencies=[Depends(voice)])
+def livekit_call_state(call_id: str):
+    return voice_service.get_call_control_state(call_id)
+
+
+@app.post("/api/internal/voice/calls/{call_id}/suggest", status_code=204, dependencies=[Depends(voice)])
+async def livekit_call_suggest(call_id: str, body: SuggestCallRequest):
+    await voice_service.trigger_live_suggestion(
+        org_id=body.orgId,
+        case_id=body.caseId,
+        call_id=call_id,
+        question=body.question,
+        segment_id=body.segmentId,
+    )
+    return Response(status_code=204)
+
+
+@app.post("/api/internal/voice/calls/{call_id}/cleanup", status_code=204, dependencies=[Depends(voice)])
+async def livekit_call_cleanup(call_id: str):
+    await voice_service.cleanup_livekit_call(call_id)
     return Response(status_code=204)

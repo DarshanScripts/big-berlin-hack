@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { agentChatResponseSchema } from './ops-data'
 import type { AgentChatResponse } from './ops-data'
+import { errorText } from './hooks'
 
 type ChatEntry = {
 	id: string
@@ -56,6 +57,7 @@ export function CopilotRail({
 	const [etaHours, setEtaHours] = useState(2)
 	const [ticketScope, setTicketScope] = useState<'unit' | 'building'>('unit')
 	const [actionStatus, setActionStatus] = useState('')
+	const [savingAction, setSavingAction] = useState(false)
 	const feedRef = useRef<HTMLDivElement>(null)
 	const recRef = useRef<{ stop: () => void } | null>(null)
 
@@ -136,7 +138,8 @@ export function CopilotRail({
 
 	async function submitQuickAction(event: React.FormEvent) {
 		event.preventDefault()
-		if (!actionTitle.trim() || !actionDetail.trim() || !onQuickAction) return
+		if (savingAction || !actionTitle.trim() || !actionDetail.trim() || !onQuickAction) return
+		setSavingAction(true)
 		setActionStatus('Logging to live timeline…')
 		try {
 			await onQuickAction({ kind: actionKind, title: actionTitle.trim(), detail: actionDetail.trim(), etaHours, scope: ticketScope })
@@ -144,8 +147,10 @@ export function CopilotRail({
 			setActionDetail('')
 			setMenuOpen(false)
 			setActionStatus('Logged and synced to timeline.')
-		} catch {
-			setActionStatus('Could not log action.')
+		} catch (cause) {
+			setActionStatus(errorText(cause))
+		} finally {
+			setSavingAction(false)
 		}
 	}
 
@@ -193,8 +198,8 @@ export function CopilotRail({
 				<button type="button" className={actionKind === 'ticket' ? 'chip-btn active' : 'chip-btn'} onClick={() => setActionKind('ticket')}>New ticket + ETA</button>
 				<button type="button" className={actionKind === 'email' ? 'chip-btn active' : 'chip-btn'} onClick={() => setActionKind('email')}>Email / Gmail log</button>
 			</div>
-			<input value={actionTitle} onChange={e => setActionTitle(e.target.value)} placeholder={actionKind === 'ticket' ? 'Ticket title (e.g. Boiler valve)' : 'Email subject'} required />
-			<textarea rows={2} value={actionDetail} onChange={e => setActionDetail(e.target.value)} placeholder="Complete details…" required />
+			<input aria-label={actionKind === 'ticket' ? 'Ticket title' : 'Email subject'} value={actionTitle} onChange={e => setActionTitle(e.target.value)} placeholder={actionKind === 'ticket' ? 'Ticket title' : 'Email subject'} maxLength={180} required />
+			<textarea aria-label="Details" rows={2} value={actionDetail} onChange={e => setActionDetail(e.target.value)} placeholder="Details" maxLength={8000} required />
 			{actionKind === 'ticket' && <>
 				<label className="eta-row">Expected completion (hours)
 					<input type="number" min={1} max={72} value={etaHours} onChange={e => setEtaHours(Number(e.target.value) || 2)} />
@@ -206,7 +211,7 @@ export function CopilotRail({
 					</select>
 				</label>
 			</>}
-			<button type="submit">Save to timeline</button>
+			<button type="submit" disabled={savingAction}>Save to timeline</button>
 		</form>}
 
 		<form className="copilot-composer" onSubmit={e => { e.preventDefault(); void sendQuestion(inputText) }}>
