@@ -154,10 +154,9 @@ def test_s01_two_phone_handoff_via_shared_voice_contract(live_env) -> None:
             staff_token = voice_service.sessions[call_id].staff_leg_token
             assert staff_token is not None
 
-            # Staff presses 1 on second phone -> connects staff WS, clears guest buffer, bridges PCM
-            s_body = json.dumps({"uuid": "staff-s01-1", "dtmf": {"digits": "1"}}).encode()
+            s_body = json.dumps({"uuid": voice_service.sessions[call_id].staff_leg_uuid}).encode()
             r_s = hook.post(
-                f"/webhooks/vonage/input/{staff_token}?step=staff_accept",
+                f"/webhooks/vonage/staff-answer/{staff_token}",
                 content=s_body,
                 headers={"Authorization": _sign_vonage(s_body), "Content-Type": "application/json"},
             )

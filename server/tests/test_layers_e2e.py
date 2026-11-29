@@ -331,9 +331,9 @@ def test_layer2_urgent_handoff_realtime_transcription_auto_rag_and_text_alert(la
             staff_tok = voice_service.sessions[call_id].staff_leg_token
             assert staff_tok is not None
 
-            s_body = json.dumps({"uuid": "staff-l2-1", "dtmf": {"digits": "1"}}).encode()
+            s_body = json.dumps({"uuid": voice_service.sessions[call_id].staff_leg_uuid}).encode()
             r_s = hook.post(
-                f"/webhooks/vonage/input/{staff_tok}?step=staff_accept",
+                f"/webhooks/vonage/staff-answer/{staff_tok}",
                 content=s_body,
                 headers={"Authorization": _sign_vonage(s_body), "Content-Type": "application/json"},
             )

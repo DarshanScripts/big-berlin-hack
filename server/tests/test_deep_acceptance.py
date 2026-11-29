@@ -9,6 +9,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import jwt
 import pytest
 from fastapi.testclient import TestClient
@@ -177,6 +178,7 @@ def test_security_isolation_idempotency_and_signature_enforcement(deep_env):
 
 
 def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, monkeypatch):
+    monkeypatch.setattr(settings, "resend_receiving_api_key", "re_receiving_test_key")
     sent_payloads: list[dict] = []
 
     class FakePostResp:
@@ -195,6 +197,7 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
         return FakePostResp(eid)
 
     inbound_emails: dict[str, dict] = {}
+    receiving_allowed = False
 
     class FakeGetResp:
         def __init__(self, payload: dict):
@@ -207,6 +210,9 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
             return self._p
 
     def fake_get(url, params=None, headers=None, timeout=10):
+        assert headers["Authorization"] == "Bearer re_receiving_test_key"
+        if not receiving_allowed:
+            return httpx.Response(401, request=httpx.Request("GET", url))
         eid = url.rsplit("/", 1)[-1]
         return FakeGetResp(inbound_emails[eid])
 
@@ -264,6 +270,7 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
         assert job1 is not None
         outreach.send(job1)
         assert len(sent_payloads) == 1
+        assert sent_payloads[0]["headers"]["Authorization"] == "Bearer re_deep_test_key"
         assert sent_payloads[0]["headers"]["Idempotency-Key"] == job1["payload"]["communicationId"]
 
         bounced_body = json.dumps({"type": "email.bounced", "data": {"email_id": "re_msg_1"}}).encode()
@@ -281,6 +288,10 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
             "authentication": {"dmarc": "pass"},
         }
         in_body = json.dumps({"type": "email.received", "data": {"email_id": "in_auth_1"}}).encode()
+        blocked = hook.post("/webhooks/resend", content=in_body, headers=_sign_svix("svix_in_1", in_body))
+        assert blocked.status_code == 503
+        assert blocked.json()["error"]["code"] == "email_receiving_unauthorized"
+        receiving_allowed = True
         assert hook.post("/webhooks/resend", content=in_body, headers=_sign_svix("svix_in_1", in_body)).status_code == 204
         assert hook.post("/webhooks/resend", content=in_body, headers=_sign_svix("svix_in_1", in_body)).status_code == 204
 
@@ -323,7 +334,8 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
         assert closed_snap["communications"][-1]["status"] == "delivered"
 
 
-def test_voice_decline_transcription_unverified_caller_and_staff_no_answer(deep_env):
+@pytest.mark.parametrize("no_answer", [True, False])
+def test_voice_decline_transcription_unverified_caller_and_staff_no_answer(deep_env, no_answer):
     with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as hook:
         _login(guest, "guest", S01_RESV)
         _login(staff, "staff", phone="+491550000999")
@@ -382,17 +394,23 @@ def test_voice_decline_transcription_unverified_caller_and_staff_no_answer(deep_
         staff_tok = voice_service.sessions[call_id].staff_leg_token
         assert staff_tok is not None
 
-        no_ans_body = json.dumps({"uuid": voice_service.sessions[call_id].staff_leg_uuid, "status": "unanswered", "timestamp": "2026-11-28T12:00:00Z"}).encode()
-        ev1 = hook.post(f"/webhooks/vonage/events/{staff_tok}", content=no_ans_body, headers={"Authorization": _sign_vonage(no_ans_body)})
-        assert ev1.status_code == 200
-        ev2 = hook.post(f"/webhooks/vonage/events/{staff_tok}", content=no_ans_body, headers={"Authorization": _sign_vonage(no_ans_body)})
-        assert ev2.json().get("duplicate") is True
-        cb_snap = staff.get(f"/api/ops/cases/{case_id}").json()
-        assert cb_snap["activeCall"]["state"] == "callback"
+        staff_uuid = voice_service.sessions[call_id].staff_leg_uuid
+        s_acc = json.dumps({"uuid": staff_uuid}).encode()
+        if no_answer:
+            no_ans_body = json.dumps({"uuid": staff_uuid, "status": "unanswered", "timestamp": "2026-11-28T12:00:00Z"}).encode()
+            ev1 = hook.post(f"/webhooks/vonage/events/{staff_tok}", content=no_ans_body, headers={"Authorization": _sign_vonage(no_ans_body)})
+            assert ev1.status_code == 200
+            ev2 = hook.post(f"/webhooks/vonage/events/{staff_tok}", content=no_ans_body, headers={"Authorization": _sign_vonage(no_ans_body)})
+            assert ev2.json().get("duplicate") is True
+            cb_snap = staff.get(f"/api/ops/cases/{case_id}").json()
+            assert cb_snap["activeCall"]["state"] == "callback"
+            late_accept = hook.post(f"/webhooks/vonage/staff-answer/{staff_tok}", content=s_acc, headers={"Authorization": _sign_vonage(s_acc)})
+            assert late_accept.status_code == 200
+            assert all(a["action"] != "connect" for a in late_accept.json())
+            return
 
         with hook.websocket_connect(f"/webhooks/vonage/media/{ext_media}", headers=ext_ep["headers"]) as ext_ws:
-            s_acc = json.dumps({"uuid": "staff-dec-2", "dtmf": {"digits": "1"}}).encode()
-            r_s = hook.post(f"/webhooks/vonage/input/{staff_tok}?step=staff_accept", content=s_acc, headers={"Authorization": _sign_vonage(s_acc)})
+            r_s = hook.post(f"/webhooks/vonage/staff-answer/{staff_tok}", content=s_acc, headers={"Authorization": _sign_vonage(s_acc)})
             s_ep = next(a for a in r_s.json() if a["action"] == "connect")["endpoint"][0]
             s_media = s_ep["uri"].split("/webhooks/vonage/media/")[1]
 
@@ -610,7 +628,7 @@ def test_inband_dtmf_keypad_verification_over_websocket_audio(deep_env):
             assert voice_service.sessions[call_id].caller_consented is True
 
 
-def test_instant_caller_id_fast_path_and_staff_auto_bridge(deep_env):
+def test_instant_caller_id_fast_path_and_staff_timeout(deep_env):
     with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as hook:
         _login(guest, "guest", S01_RESV)
         _login(staff, "staff", phone="+491550000999")
@@ -666,20 +684,13 @@ def test_instant_caller_id_fast_path_and_staff_auto_bridge(deep_env):
             staff_tok = voice_service.sessions[call_id].staff_leg_token
             assert staff_tok is not None
 
-            timed_out_staff = json.dumps({"uuid": "staff-fast-1", "dtmf": {"digits": "", "timed_out": True}}).encode()
+            staff_uuid = voice_service.sessions[call_id].staff_leg_uuid
+            timed_out_staff = json.dumps({"uuid": staff_uuid, "status": "timeout"}).encode()
             r_s = hook.post(
-                f"/webhooks/vonage/input/{staff_tok}?step=staff_accept",
+                f"/webhooks/vonage/events/{staff_tok}",
                 content=timed_out_staff,
                 headers={"Authorization": _sign_vonage(timed_out_staff)},
             )
             assert r_s.status_code == 200
-            assert any(a.get("action") == "connect" for a in r_s.json())
-
-            decline_staff = json.dumps({"uuid": "staff-fast-2", "dtmf": {"digits": "2"}}).encode()
-            r_d = hook.post(
-                f"/webhooks/vonage/input/{staff_tok}?step=staff_accept",
-                content=decline_staff,
-                headers={"Authorization": _sign_vonage(decline_staff)},
-            )
-            assert r_d.status_code == 200
-            assert r_d.json()[0]["text"] == "Handoff declined."
+            snapshot = staff.get(f"/api/ops/cases/{offer['caseId']}").json()
+            assert snapshot["activeCall"]["state"] == "callback"

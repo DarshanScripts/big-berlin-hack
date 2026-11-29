@@ -62,7 +62,7 @@ All core Layers 1, 2, and 3, 11-file ontology ingestion, latency optimizations, 
 1. **Live two-phone Vonage + Gradium rehearsal (S09 + S01)**:
    - Run `restart.cmd --live` (auto-syncs `ngrok` + Vonage webhooks and opens Staff + Guest sessions).
    - Verify live Layer 1 autonomous call (keypad or spoken 6-digit code → `1`/`yes` → spoken issue → AI spoken reply → ticket + ETA → Resend email + outbound Vonage contractor call → gated closure).
-   - Verify live Layer 2 two-phone handoff (urgent trigger → Accept Call on Staff → press/say `1` on Staff phone → two-way audio + live captions + zero-typing RAG + `Auto RAG info text` + `Pause Assist`).
+   - Verify live Layer 2 two-phone handoff (urgent trigger → Accept Call on Staff → answer the staff phone → two-way audio + live captions + zero-typing RAG + `Auto RAG info text` + `Pause Assist`). Repeat with the staff phone going to voicemail and verify the offer moves to callback.
    - Verify live Layer 3 shared building repair across two open guest cases (`rsv-3eeb36b503f1` + `rsv-02979f46a940`), scheduled follow-up surviving restart, and `/api/ops/metrics`.
 2. **Verified Resend domain for live inbound email replies (optional for demo)**:
    - Outbound Resend works with sandbox `onboarding@resend.dev` (delivers to the Resend account owner's email).

@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     gemini_thinking_level: str = "NONE"
     gemini_embedding_model: str = ""
     resend_api_key: str = ""
+    resend_receiving_api_key: str = ""
     resend_webhook_secret: str = ""
     email_from: str = ""
     email_reply_domain: str = ""

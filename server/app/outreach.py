@@ -256,15 +256,20 @@ def receive(provider_id):
     with transaction() as db:
         if db.execute("SELECT 1 FROM provider_events WHERE id=?", (key,)).fetchone():
             return
-    if not settings.resend_api_key:
+    api_key = settings.resend_receiving_api_key or settings.resend_api_key
+    if not api_key:
         raise Problem(503, "email_unavailable", "Email retrieval has not been configured.")
     try:
         result = httpx.get(
             f"https://api.resend.com/emails/receiving/{quote(provider_id, safe='')}",
-            params={"html_format": "cid"}, headers={"Authorization": f"Bearer {settings.resend_api_key}"}, timeout=10,
+            params={"html_format": "cid"}, headers={"Authorization": f"Bearer {api_key}"}, timeout=10,
         )
         result.raise_for_status()
         incoming = result.json()
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code in {401, 403}:
+            raise Problem(503, "email_receiving_unauthorized", "Resend rejected the email receiving credential.") from None
+        raise Problem(503, "provider_unavailable", "Could not retrieve the received email.") from None
     except (httpx.HTTPError, ValueError):
         raise Problem(503, "provider_unavailable", "Could not retrieve the received email.") from None
 

@@ -16,6 +16,7 @@ from app import enroll, import_pack
 from app.main import app, voice_service
 from app.store import initialize, now, settings, transaction
 from app.voice.livekit_bridge import LiveKitSipBridge
+from app.voice.vonage import VonageVoiceClient
 
 ORG = "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
 S01_RESV = "rsv-3eeb36b503f1"
@@ -104,8 +105,10 @@ def lk_env(tmp_path, monkeypatch):
 
     mock_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     old_bridge = voice_service.livekit
+    old_vonage = voice_service.vonage
     old_llm = voice_service.enable_llm
     voice_service.livekit = LiveKitSipBridge(http_client=mock_http)
+    voice_service.vonage = VonageVoiceClient(http_client=mock_http)
     voice_service.enable_llm = False
     voice_service.sessions.clear()
     voice_service.by_leg_token.clear()
@@ -113,6 +116,7 @@ def lk_env(tmp_path, monkeypatch):
     voice_service._seen_events.clear()
     yield calls
     voice_service.livekit = old_bridge
+    voice_service.vonage = old_vonage
     voice_service.enable_llm = old_llm
     asyncio.run(mock_http.aclose())
 
@@ -187,7 +191,8 @@ def test_scenario1_livekit_inbound_resolve_register_and_autonomous_s01_flow(lk_e
         assert "evidence" not in guest_case
 
 
-def test_scenario2_livekit_two_phone_handoff_bridge_suggest_pause_and_cleanup(lk_env):
+@pytest.mark.parametrize("outcome", ["human", "machine", "unanswered", "completed"])
+def test_scenario2_livekit_two_phone_handoff_bridge_suggest_pause_and_cleanup(lk_env, outcome):
     calls = lk_env
     vhdr = {"Authorization": f"Bearer {settings.voice_service_token}"}
     with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as worker:
@@ -264,9 +269,35 @@ def test_scenario2_livekit_two_phone_handoff_bridge_suggest_pause_and_cleanup(lk
         assert decoded_ctrl["type"] == "staff_accepting"
         assert decoded_ctrl["allowLiveAssist"] is True
         assert vonage_call["body"]["to"] == [{"type": "phone", "number": "4915510030840"}]
-        sip_ep = next(a for a in vonage_call["body"]["ncco"] if a["action"] == "connect")["endpoint"][0]
+        assert vonage_call["body"]["machine_detection"] == "hangup"
+        assert "ncco" not in vonage_call["body"]
+        assert vonage_call["body"]["answer_method"] == "POST"
+        answer_url = urlparse(vonage_call["body"]["answer_url"][0]).path
+        event_url = urlparse(vonage_call["body"]["event_url"][0]).path
+        session = voice_service.sessions[room_name]
+        assert session.staff_leg_uuid
+        body = json.dumps({"uuid": session.staff_leg_uuid}).encode()
+        if outcome != "human":
+            uuid_field = "call_uuid" if outcome == "machine" else "uuid"
+            event = json.dumps({uuid_field: session.staff_leg_uuid, "status": outcome}).encode()
+            assert worker.post(event_url, content=event, headers={"Authorization": _sign_vonage(event)}).status_code == 200
+            snapshot = staff.get(f"/api/ops/cases/{case_id}").json()
+            assert snapshot["activeCall"]["state"] == "callback"
+            assert any(c["url"].endswith("/DeleteSIPTrunk") for c in calls)
+            late_answer = worker.post(answer_url, content=body, headers={"Authorization": _sign_vonage(body)})
+            assert late_answer.status_code == 200
+            assert all(a["action"] != "connect" for a in late_answer.json())
+            return
+
+        assert worker.post(answer_url, content=body).status_code == 401
+        accepted = worker.post(answer_url, content=body, headers={"Authorization": _sign_vonage(body)})
+        assert accepted.status_code == 200
+        assert [a["action"] for a in accepted.json()] == ["connect"]
+        sip_ep = accepted.json()[0]["endpoint"][0]
         assert sip_ep["type"] == "sip"
         assert sip_ep["uri"].endswith("@unit.sip.livekit.cloud")
+        repeated = worker.post(answer_url, content=body, headers={"Authorization": _sign_vonage(body)})
+        assert repeated.json() == accepted.json()
 
         state = worker.get(f"/api/internal/voice/calls/{room_name}/state", headers=vhdr).json()
         assert state["allowLiveAssist"] is True

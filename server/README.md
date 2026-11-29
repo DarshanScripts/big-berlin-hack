@@ -45,4 +45,9 @@ Share a strong `VOICE_SERVICE_TOKEN` with the teammate over an approved secret c
 
 Use a stable event ID for persisted events. Interim transcript segments omit the resumable event ID and are held only in memory. Publish new state with the call version returned by the accept or pause job. On restart, reconcile any previously claimed phone job against the provider before retrying a call.
 
-For local closure, staff record a `guest_confirmation` observation, finish all blocking work, then send the guest a portal update. Email closure also requires verified delivery. Point the Resend webhook at `POST /webhooks/resend` and subscribe to delivery, bounce, failure, and receive events. Provider tests require team-controlled contacts, a live voice service, trusted callbacks and configured ClickHouse and Resend accounts.
+For local closure, staff record a `guest_confirmation` observation, finish all blocking work, then send the guest a portal update. Email closure also requires verified delivery. Provider tests require team-controlled contacts, a live voice service, trusted callbacks, and configured ClickHouse and Resend accounts.
+
+1. Set `RESEND_API_KEY` to the sending key. Set `RESEND_RECEIVING_API_KEY` to a full-access key for reply retrieval. If the receiving key is empty, the server uses `RESEND_API_KEY` for retrieval as well.
+2. Set `EMAIL_FROM` to a verified sender address and `EMAIL_REPLY_DOMAIN` to a domain configured for receiving in Resend.
+3. Point the Resend webhook at the public HTTPS `/webhooks/resend` endpoint and subscribe to `email.delivered`, `email.bounced`, `email.failed`, and `email.received`. Set `RESEND_WEBHOOK_SECRET` to that endpoint's signing secret. Update the endpoint URL whenever the public tunnel address changes.
+4. Send to a team-controlled guest address and verify the case records delivery. Reply from that address and verify the reply appears in the guest conversation.
