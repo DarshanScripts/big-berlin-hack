@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import jwt
 
-from app.store import Problem, digest, now, settings, transaction
+from app.store import ROOT, Problem, digest, now, settings, transaction
 
 
 def verify_vonage_signature(
@@ -55,8 +55,16 @@ def build_vonage_ws_auth_token(signature_secret: str, call_id: str, leg_role: st
     return jwt.encode(payload, signature_secret, algorithm="HS256")
 
 
+def resolve_vonage_private_key_path(private_key_path: str) -> Path:
+    path = Path(private_key_path).expanduser()
+    if path.is_absolute() or path.exists():
+        return path
+    return ROOT / path
+
+
 def build_vonage_app_jwt(application_id: str, private_key_path: str) -> str:
-    private_key = Path(private_key_path).read_text(encoding="utf-8")
+    resolved = resolve_vonage_private_key_path(private_key_path)
+    private_key = resolved.read_text(encoding="utf-8")
     ts = int(time.time())
     payload = {
         "application_id": application_id,

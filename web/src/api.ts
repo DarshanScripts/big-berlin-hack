@@ -49,6 +49,6 @@ export const opsApi = {
 	accept: (id: string, body: Versioned & { allowLiveAssist: boolean }) => request(opsCallPath(id) + '/accept', callReceipt, body),
 	pause: (id: string, body: Versioned) => request(opsCallPath(id) + '/pause-assist', callReceipt, body),
 	action: (id: string, body: StaffAction & Versioned) => request(opsCasePath(id) + '/actions', actionReceipt, body),
-	proposals: (id: string, forceRefresh = false) => request(opsCasePath(id) + '/proposals', caseProposalsResponse, { forceRefresh }),
+	proposals: (id: string, forceRefresh = false, instruction?: string) => request(opsCasePath(id) + '/proposals', caseProposalsResponse, { forceRefresh, instruction }),
 	metrics: () => request('/api/ops/metrics', opsMetrics),
 }

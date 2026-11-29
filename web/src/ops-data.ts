@@ -21,6 +21,8 @@ export const situationRow = z.object({
 	liveCaseCount: z.number().int().optional(),
 	urgencyScore: z.number().int().optional(),
 	priorityScore: z.number().int().optional(),
+	urgentCount: z.number().int().optional(),
+	ongoingCount: z.number().int().optional(),
 })
 
 export const situationSchema = situationRow.extend({
@@ -66,10 +68,104 @@ export const agentChatResponseSchema = z.object({
 	source: z.enum(['rag_llm', 'rag_derived']),
 })
 
+export const portfolioSituationSchema = z.object({
+	id: z.string(),
+	title: z.string(),
+	cluster,
+	urgencyScore: z.number().int(),
+	priorityScore: z.number().int(),
+	urgentCount: z.number().int(),
+	ongoingCount: z.number().int(),
+	brief: z.string(),
+	nextAction: z.string(),
+})
+
+export const portfolioUnitSchema = z.object({
+	unitId: z.string(),
+	unitName: z.string(),
+	aptCode: z.string(),
+	city: z.string(),
+	propertyName: z.string(),
+	buildingWing: z.string(),
+	address: z.string().default(''),
+	floorLocation: z.string().default(''),
+	maxOccupancy: z.number().int().nullish(),
+	maxPetsAllowed: z.number().int().nullish(),
+	propertyNotes: z.string(),
+	buildingNotes: z.string(),
+	unitNotes: z.string(),
+	urgencyScore: z.number().int(),
+	priorityScore: z.number().int(),
+	urgentCount: z.number().int(),
+	ongoingCount: z.number().int(),
+	liveCaseCount: z.number().int(),
+	lock: z.object({
+		name: z.string(),
+		batteryLevel: z.number().int().nullish(),
+		lockState: z.string().nullish(),
+		critical: z.boolean(),
+	}).nullish(),
+	unreadEmails: z.array(z.object({
+		id: z.string(),
+		subject: z.string(),
+		fromName: z.string(),
+		shared: z.boolean(),
+	})),
+	conflicts: z.array(z.string()),
+	equipmentCount: z.number().int(),
+	situations: z.array(portfolioSituationSchema),
+})
+
+export const portfolioBuildingSchema = z.object({
+	buildingId: z.string(),
+	propertyName: z.string(),
+	address: z.string(),
+	shortAddress: z.string(),
+	city: z.string(),
+	district: z.string(),
+	lat: z.number(),
+	lng: z.number(),
+	urgencyScore: z.number().int(),
+	priorityScore: z.number().int(),
+	urgentCount: z.number().int(),
+	ongoingCount: z.number().int(),
+	unitIds: z.array(z.string()),
+	unitCount: z.number().int(),
+	criticalLockCount: z.number().int(),
+	conflictCount: z.number().int(),
+	unreadEmailCount: z.number().int(),
+	ownerNotes: z.string(),
+})
+
+export const portfolioSharedLinkSchema = z.object({
+	id: z.string(),
+	fromUnitId: z.string(),
+	toUnitId: z.string(),
+	label: z.string(),
+	kind: z.enum(['email', 'building']),
+})
+
+export const portfolioResponseSchema = z.object({
+	units: z.array(portfolioUnitSchema),
+	sharedLinks: z.array(portfolioSharedLinkSchema),
+	buildings: z.array(portfolioBuildingSchema).default([]),
+})
+
 export type Cluster = z.infer<typeof cluster>
 export type TimelineIntel = z.infer<typeof timelineIntelSchema>
 export type SourceChannel = z.infer<typeof channelSchema>
 export type AgentChatResponse = z.infer<typeof agentChatResponseSchema>
+export type PortfolioUnit = z.infer<typeof portfolioUnitSchema>
+export type PortfolioBuilding = z.infer<typeof portfolioBuildingSchema>
+export type PortfolioSharedLink = z.infer<typeof portfolioSharedLinkSchema>
+export type PortfolioResponse = z.infer<typeof portfolioResponseSchema>
+export type UrgencyRegion = 'critical' | 'elevated' | 'routine'
+
+export function classifyUnitRegion(unit: Pick<PortfolioUnit, 'urgencyScore'>): UrgencyRegion {
+	if (unit.urgencyScore >= 64) return 'critical'
+	if (unit.urgencyScore >= 50) return 'elevated'
+	return 'routine'
+}
 
 export function channelLabel(channel: SourceChannel): string {
 	switch (channel) {

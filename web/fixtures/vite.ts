@@ -9,6 +9,14 @@ export function fixtureApi(): Plugin {
 			server.middlewares.use(async (req, res, next) => {
 				const url = new URL(req.url ?? '/', 'http://fixture.local')
 				if (!url.pathname.startsWith('/api/')) return next()
+				if (url.pathname === '/api/ops/live') {
+					res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
+					res.write(': connected\n\n')
+					const unsubscribe = api.subscribeOps(() => res.write('event: ops.changed\ndata: {}\n\n'))
+					res.on('close', unsubscribe)
+					return
+				}
+
 				const eventCase = url.pathname.match(/^\/api\/ops\/cases\/([^/]+)\/events$/)?.[1]
 				if (eventCase) {
 					res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
@@ -30,6 +38,15 @@ export function fixtureApi(): Plugin {
 					if (req.method === 'POST') for await (const chunk of req) raw += chunk
 					const body: unknown = raw ? JSON.parse(raw) : undefined
 					const result = api.handle(req.method ?? 'GET', url, body)
+					if (url.pathname === '/api/ops/agent/chat' && req.headers.accept === 'application/x-ndjson' && result.status === 200) {
+						const payload = result.json
+						res.writeHead(200, { 'Content-Type': 'application/x-ndjson' })
+						if (payload && typeof payload === 'object' && 'reply' in payload && typeof payload.reply === 'string') {
+							res.write(JSON.stringify({ type: 'text', text: payload.reply.slice(0, 25) }) + '\n')
+						}
+						res.end(JSON.stringify({ type: 'done', data: payload }) + '\n')
+						return
+					}
 					res.writeHead(result.status, { 'Content-Type': 'application/json' })
 					res.end(result.json === undefined ? undefined : JSON.stringify(result.json))
 				} catch {

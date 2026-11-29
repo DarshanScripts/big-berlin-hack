@@ -1,0 +1,141 @@
+body:has(.home-main) {
+	height: 100dvh;
+	min-height: 100dvh;
+	overflow: hidden;
+	background-color: #023d8a;
+	background-image: none;
+}
+
+.home-main {
+	width: 100vw;
+	height: 100dvh;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
+.home-hero {
+	--home-font-serif: "STK Saga", "Fraunces", Georgia, serif;
+	--home-font-sans: "Neue Haas Grotesk Display Pro", system-ui, -apple-system, sans-serif;
+	--home-sky: #023d8a;
+	--home-stone: #fdfdfd;
+	position: relative;
+	width: 100%;
+	height: 100%;
+	background-color: var(--home-sky);
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: flex-start;
+	padding: clamp(5rem, 15vh, 10rem) 1.5rem 0;
+	text-align: center;
+}
+
+.home-hero-compact {
+	padding-top: clamp(2.75rem, 8.5vh, 5.5rem);
+}
+
+.home-hero-image,
+.home-hero-canvas {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+	user-select: none;
+}
+
+.home-hero-image {
+	object-fit: cover;
+	object-position: center bottom;
+}
+
+.home-hero-canvas {
+	display: block;
+	opacity: 0;
+	transition: opacity 320ms var(--ease);
+}
+
+.home-hero-canvas-ready {
+	opacity: 1;
+}
+
+.home-hero-content {
+	position: relative;
+	z-index: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	max-width: 92vw;
+	margin: 0 auto;
+}
+
+.home-headline {
+	font-family: var(--home-font-serif);
+	font-variation-settings: "opsz" 72, "SOFT" 55, "WONK" 1;
+	font-size: clamp(2.8rem, 6.8vw, 5.75rem);
+	font-weight: 400;
+	line-height: 1.08;
+	letter-spacing: -0.025em;
+	color: var(--home-stone);
+	margin: 0;
+	white-space: nowrap;
+	min-height: 1.14em;
+}
+
+.home-hero-compact .home-headline {
+	font-size: clamp(2.5rem, 5.8vw, 4.85rem);
+}
+
+.home-headline-fx {
+	display: inline-block;
+	white-space: pre;
+	font-variant-numeric: tabular-nums;
+}
+
+.home-cta {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-top: 2rem;
+	padding: 0.85rem 1.95rem;
+	border-radius: 999px;
+	background-color: #2b2d30;
+	color: var(--home-stone);
+	border: 1px solid rgba(253, 253, 253, 0.24);
+	font-family: var(--home-font-sans);
+	font-size: 0.94rem;
+	font-weight: 500;
+	letter-spacing: -0.005em;
+	line-height: 1;
+	box-shadow: 0 8px 24px rgba(2, 20, 52, 0.3);
+	transition: background-color 160ms var(--ease), transform 160ms var(--ease), border-color 160ms var(--ease);
+}
+
+.home-hero-compact .home-cta {
+	margin-top: 1.5rem;
+}
+
+.home-cta:hover {
+	background-color: #16181b;
+	border-color: rgba(253, 253, 253, 0.45);
+	color: var(--home-stone);
+	transform: translateY(-1px);
+}
+
+.home-cta:focus-visible {
+	outline: 2px solid var(--home-stone);
+	outline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+	.home-hero {
+		padding: clamp(4.5rem, 15vh, 7.5rem) 1rem 0;
+	}
+
+	.home-headline {
+		font-size: clamp(2.5rem, 12vw, 3.6rem);
+	}
+}

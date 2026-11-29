@@ -18,14 +18,30 @@ case "${1:-}" in
 	stop|restart) operation="$1"; shift ;;
 esac
 mode=
-if (( $# > 1 )); then fail 'Usage: start.sh [--fixtures|--live]'; fi
-case "${1:-}" in
-	--fixtures) mode=fixtures ;;
-	--live) mode=live ;;
-	'') ;;
-	*) fail 'Choose --fixtures or --live.' ;;
-esac
-if [[ "$operation" == stop && -n "$mode" ]]; then fail 'Usage: stop.sh'; fi
+no_browser=0
+if [[ "${ARBIO_NO_BROWSER:-0}" == 1 ]]; then no_browser=1; fi
+
+for arg in "$@"; do
+	case "$arg" in
+		--fixtures)
+			[[ -z "$mode" ]] || fail 'Choose either --fixtures or --live.'
+			mode=fixtures
+			;;
+		--live)
+			[[ -z "$mode" ]] || fail 'Choose either --fixtures or --live.'
+			mode=live
+			;;
+		--no-browser)
+			no_browser=1
+			;;
+		*)
+			fail 'Usage: start.sh [--fixtures|--live] [--no-browser]'
+			;;
+	esac
+done
+if [[ "$operation" == stop && ( -n "$mode" || $# -gt 0 ) ]]; then
+	fail 'Usage: stop.sh'
+fi
 
 mkdir -p "$runtime"
 exec 9>"$runtime/lifecycle.lock"
@@ -65,10 +81,149 @@ stop_service() {
 	rm -f -- "$runtime/$name.pid"
 }
 
+get_ngrok_url() {
+	local payload
+	payload="$(curl --fail --silent --max-time 2 http://127.0.0.1:4040/api/tunnels 2>/dev/null || true)"
+	[[ -n "$payload" ]] || return 0
+	python3 -c '
+import json, sys
+try:
+    tunnels = json.loads(sys.stdin.read()).get("tunnels") or []
+    for t in tunnels:
+        u = str(t.get("public_url") or "")
+        if u.startswith("https://"):
+            print(u.rstrip("/"))
+            break
+except Exception:
+    pass
+' <<<"$payload"
+}
+
+ensure_ngrok() {
+	local url pid identity attempt
+	url="$(get_ngrok_url)"
+	if [[ -n "$url" ]]; then
+		printf '%s\n' "$url"
+		return 0
+	fi
+	command -v ngrok >/dev/null 2>&1 || return 0
+	(
+		exec 9>&-
+		cd "$root"
+		exec setsid ngrok http 127.0.0.1:8000
+	) </dev/null >"$runtime/ngrok.log" 2>&1 &
+	pid=$!
+	for (( attempt=0; attempt<40; attempt++ )); do
+		if identity="$(process_identity "$pid")"; then
+			printf '%s %s\n' "$pid" "$identity" >"$runtime/ngrok.pid"
+		elif ! kill -0 "$pid" 2>/dev/null; then
+			break
+		fi
+		url="$(get_ngrok_url)"
+		if [[ -n "$url" ]]; then
+			printf 'Started ngrok tunnel: %s\n' "$url" >&2
+			printf '%s\n' "$url"
+			return 0
+		fi
+		sleep .2
+	done
+	stop_service ngrok >/dev/null 2>&1 || true
+	printf 'ngrok did not expose an HTTPS tunnel. See %s/ngrok.log\n' "$runtime" >&2
+	return 0
+}
+
+sync_vonage_webhooks() {
+	local public_base="$1" res
+	[[ -n "$public_base" ]] || return 0
+	res="$(cd "$root/server" && .venv/bin/python -m app.local_boot sync-vonage "$public_base" 2>/dev/null | tail -n 1 || true)"
+	case "$res" in
+		SYNCED)
+			printf 'Synced Vonage Voice webhooks to %s.\n' "$public_base"
+			;;
+		UNCHANGED)
+			printf 'Vonage Voice webhooks already synced to %s.\n' "$public_base"
+			;;
+		MISSING_KEY)
+			printf 'Updated PUBLIC_WEBHOOK_BASE_URL in .env; skipped Vonage webhook sync (place private key at .secrets/vonage-private.key).\n' >&2
+			;;
+		SKIPPED|'')
+			;;
+		*)
+			printf 'Vonage webhook sync warning (%s).\n' "$res" >&2
+			;;
+	esac
+}
+
+open_session_browsers() {
+	local run_mode="$1"
+	(( no_browser == 0 )) || return 0
+	[[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]] || return 0
+
+	local -a found_bins=() found_names=() found_private=()
+	local bin name priv
+	for spec in \
+		'google-chrome-stable:Chrome:--incognito' \
+		'google-chrome:Chrome:--incognito' \
+		'chromium:Chromium:--incognito' \
+		'chromium-browser:Chromium:--incognito' \
+		'brave:Brave:--incognito' \
+		'brave-browser:Brave:--incognito' \
+		'microsoft-edge:Edge:--inprivate' \
+		'firefox:Firefox:--private-window'; do
+		IFS=: read -r bin name priv <<<"$spec"
+		if command -v "$bin" >/dev/null 2>&1; then
+			local seen=0 existing
+			for existing in "${found_names[@]}"; do
+				if [[ "$existing" == "$name" ]]; then seen=1; break; fi
+			done
+			if (( seen == 0 )); then
+				found_bins+=("$(command -v "$bin")")
+				found_names+=("$name")
+				found_private+=("$priv")
+			fi
+		fi
+	done
+	(( ${#found_bins[@]} > 0 )) || return 0
+
+	local staff_bin="${found_bins[0]}" staff_name="${found_names[0]}"
+	local guest_idx=0
+	if (( ${#found_bins[@]} >= 2 )); then guest_idx=1; fi
+	local guest_bin="${found_bins[$guest_idx]}"
+	local guest_name="${found_names[$guest_idx]}"
+	local guest_priv="${found_private[$guest_idx]}"
+
+	local staff_url="$web_url/ops" guest_url="$web_url/" raw_json parsed_staff parsed_guest
+	if [[ "$run_mode" == live ]]; then
+		raw_json="$(cd "$root/server" && APP_ORIGIN="${APP_ORIGIN:-$web_url}" .venv/bin/python -m app.local_boot issue-links 2>/dev/null || true)"
+		if [[ -n "$raw_json" ]]; then
+			{
+				IFS= read -r parsed_staff || true
+				IFS= read -r parsed_guest || true
+			} < <(python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.read())
+    print(d.get("staff") or "")
+    print(d.get("guest") or "")
+except Exception:
+    pass
+' <<<"$raw_json")
+			[[ -n "$parsed_staff" ]] && staff_url="$parsed_staff"
+			[[ -n "$parsed_guest" ]] && guest_url="$parsed_guest"
+		fi
+	fi
+
+	(exec 9>&-; exec setsid "$staff_bin" --new-window "$staff_url") </dev/null >/dev/null 2>&1 &
+	sleep .3
+	(exec 9>&-; exec setsid "$guest_bin" "$guest_priv" --new-window "$guest_url") </dev/null >/dev/null 2>&1 &
+	printf 'Opened Staff (/ops) in %s and Guest (/) in %s private window.\n' "$staff_name" "$guest_name"
+}
+
 if [[ "$operation" == stop ]]; then
 	stop_service worker
 	stop_service web
 	stop_service api
+	stop_service ngrok
 	exit 0
 fi
 
@@ -92,6 +247,7 @@ elif running web || running api; then
 	previous_mode="$(cat "$runtime/mode" 2>/dev/null || true)"
 	if [[ "$previous_mode" == "$mode" ]] && running web && { [[ "$mode" == fixtures ]] || running api; }; then
 		printf 'Already running in %s mode at %s.\n' "$mode" "$web_url"
+		open_session_browsers "$mode"
 		exit 0
 	fi
 	fail 'An Arbio service is already running. Use restart.sh to replace it.'
@@ -106,7 +262,13 @@ require_free_port() {
 require_free_port 5173
 if [[ "$mode" == live ]]; then require_free_port 8000; fi
 
-[[ -f web/node_modules/vite/bin/vite.js ]] || npm --prefix web ci
+if [[ ! -f web/node_modules/vite/bin/vite.js ]]; then
+	if ! command -v npm >/dev/null 2>&1; then
+		fnm_bin="$(ls -d "${HOME}/.local/share/fnm/node-versions/"*/installation/bin 2>/dev/null | tail -n 1 || true)"
+		[[ -n "$fnm_bin" ]] && export PATH="$fnm_bin:$PATH"
+	fi
+	npm --prefix web ci
+fi
 if [[ "$mode" == live ]]; then
 	(cd server && uv sync --locked)
 fi
@@ -175,7 +337,16 @@ start_worker() {
 
 vite_args=(--host 127.0.0.1 --port 5173 --strictPort)
 if [[ "$mode" == live ]]; then
-	start_service api "$root/server" "$api_url/openapi.json" env APP_ORIGIN="${APP_ORIGIN:-$web_url}" \
+	ngrok_url="$(ensure_ngrok)"
+	api_env=(APP_ORIGIN="${APP_ORIGIN:-$web_url}")
+	if [[ -n "$ngrok_url" ]]; then
+		api_env+=(PUBLIC_WEBHOOK_BASE_URL="$ngrok_url")
+		sync_vonage_webhooks "$ngrok_url"
+	fi
+	if [[ ! -f "$root/var/cases.sqlite3" ]]; then
+		(cd "$root/server" && .venv/bin/python -m app.import_pack >/dev/null)
+	fi
+	start_service api "$root/server" "$api_url/openapi.json" env "${api_env[@]}" \
 		.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 	start_worker
 else
@@ -184,3 +355,4 @@ fi
 start_service web "$root/web" "$web_url/" node node_modules/vite/bin/vite.js "${vite_args[@]}"
 printf '%s\n' "$mode" >"$runtime/mode"
 printf 'Running in %s mode. Guest: %s/   Staff: %s/ops\nLogs: %s\n' "$mode" "$web_url" "$web_url" "$runtime"
+open_session_browsers "$mode"

@@ -1,24 +1,8 @@
 import { useState } from 'react'
 import { ApiError, opsApi } from './api'
 import type { CallState } from './contracts'
+import { callLabel } from './call-status'
 import { errorText, useRequestKey } from './hooks'
-
-function callLabel(call: CallState) {
-	switch (call.state) {
-		case 'ringing': return 'Ringing staff phone'
-		case 'connected': return 'Connected'
-		case 'failed': return 'Call failed'
-		case 'callback': return 'Callback queued'
-		case 'ended': return 'Call ended'
-	}
-	switch (call.mode) {
-		case 'handoff_pending': return 'Awaiting staff'
-		case 'staff_assist':
-		case 'staff_only': return 'Connected'
-		case 'ended': return 'Call ended'
-		default: return 'With support assistant'
-	}
-}
 
 export function CallControls({ call, refresh, onResult }: {
 	call: CallState
@@ -41,7 +25,7 @@ export function CallControls({ call, refresh, onResult }: {
 				? await opsApi.accept(call.callId, { ...body, allowLiveAssist, requestId: key.for({ action, ...body, allowLiveAssist }) })
 				: await opsApi.pause(call.callId, { ...body, requestId: key.for({ action, ...body }) })
 			key.reset()
-			onResult({ ...call, ...result, state: action === 'accept' ? 'ringing' : 'connected' })
+			onResult({ ...call, ...result })
 		} catch (cause) {
 			if (cause instanceof ApiError && cause.status === 409) {
 				key.reset()

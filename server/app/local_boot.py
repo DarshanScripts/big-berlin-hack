@@ -8,7 +8,7 @@ import httpx
 
 from . import enroll
 from .store import ROOT, settings, transaction
-from .voice.vonage import build_vonage_app_jwt
+from .voice.vonage import build_vonage_app_jwt, resolve_vonage_private_key_path
 
 DEFAULT_ORG = "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
 DEFAULT_RESV = "rsv-3eeb36b503f1"
@@ -37,6 +37,8 @@ def sync_vonage(public_base: str) -> str:
     update_env_webhook_url(base)
     if not (settings.vonage_application_id and settings.vonage_private_key_path):
         return "SKIPPED"
+    if not resolve_vonage_private_key_path(settings.vonage_private_key_path).is_file():
+        return "MISSING_KEY"
     vjwt = build_vonage_app_jwt(settings.vonage_application_id, settings.vonage_private_key_path)
     hdr = {"Authorization": f"Bearer {vjwt}", "Content-Type": "application/json"}
     url = f"https://api.nexmo.com/v2/applications/{settings.vonage_application_id}"

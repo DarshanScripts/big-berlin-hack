@@ -232,6 +232,16 @@ class UpdateWork(Versioned):
     data: WorkChange
 
 
+class WorkRemoval(Payload):
+    workId: Key
+    reason: Text
+
+
+class DeleteWork(Versioned):
+    type: Literal["delete_work"]
+    data: WorkRemoval
+
+
 class Lookup(Payload):
     callId: Key
     question: Text
@@ -268,7 +278,7 @@ class ScheduleFollowup(Versioned):
 
 
 Action = Annotated[
-    TakeOver | SendUpdate | ContactParty | RecordObservation | UpdateWork | RequestLookup | CreateWork | ScheduleFollowup,
+    TakeOver | SendUpdate | ContactParty | RecordObservation | UpdateWork | DeleteWork | RequestLookup | CreateWork | ScheduleFollowup,
     Field(discriminator="type"),
 ]
 
@@ -320,6 +330,7 @@ StaffEvent = Annotated[
 ProposedActionType = Literal[
     "create_work",
     "update_work",
+    "delete_work",
     "send_update",
     "contact_party",
     "record_observation",
@@ -329,6 +340,7 @@ ProposedActionType = Literal[
 
 class ProposalRequest(Payload):
     forceRefresh: bool = False
+    instruction: Annotated[str, Field(min_length=1, max_length=1500)] | None = None
 
 
 class VerifiedContactSummary(Payload):

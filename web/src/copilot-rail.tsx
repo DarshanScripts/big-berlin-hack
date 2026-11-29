@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { z } from 'zod'
 import { agentChatResponseSchema } from './ops-data'
 import type { AgentChatResponse } from './ops-data'
 import { errorText } from './hooks'
@@ -12,18 +13,7 @@ type ChatEntry = {
 	nextStep?: string | null
 }
 
-type SpeechWindow = Window & {
-	SpeechRecognition?: new () => {
-		lang: string
-		interimResults: boolean
-		onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
-		onend: (() => void) | null
-		onerror: (() => void) | null
-		start: () => void
-		stop: () => void
-	}
-	webkitSpeechRecognition?: SpeechWindow['SpeechRecognition']
-}
+const speechResult = z.object({ results: z.object({ 0: z.object({ 0: z.object({ transcript: z.string() }) }) }) })
 
 export function CopilotRail({
 	scopeType,
@@ -126,8 +116,7 @@ export function CopilotRail({
 			setListening(false)
 			return
 		}
-		const win = window as SpeechWindow
-		const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition
+		const Ctor = window.SpeechRecognition ?? window.webkitSpeechRecognition
 		if (!Ctor) {
 			setActionStatus('Voice dictation is not supported in this browser; type your question below.')
 			return
@@ -135,12 +124,12 @@ export function CopilotRail({
 		const rec = new Ctor()
 		rec.lang = 'en-US'
 		rec.interimResults = false
-		rec.onresult = event => {
-			const transcript = event.results[0]?.[0]?.transcript ?? ''
-			if (transcript) void sendQuestion(transcript)
-		}
-		rec.onend = () => setListening(false)
-		rec.onerror = () => setListening(false)
+		rec.addEventListener('result', event => {
+			const result = speechResult.safeParse(event)
+			if (result.success && result.data.results[0][0].transcript) void sendQuestion(result.data.results[0][0].transcript)
+		})
+		rec.addEventListener('end', () => setListening(false))
+		rec.addEventListener('error', () => setListening(false))
 		recRef.current = rec
 		setListening(true)
 		rec.start()

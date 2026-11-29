@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, opsApi } from './api'
 import type { CaseProposalsResponse, OpsCase, ProposedActionType, ProposedStaffAction, StaffAction } from './contracts'
-import { errorText } from './hooks'
+import { errorText, useRequestKey } from './hooks'
 
 const actionBadgeLabel: Record<ProposedActionType, string> = {
 	create_work: 'New ticket',
 	update_work: 'Update work',
+	delete_work: 'Delete ticket',
 	send_update: 'Guest update',
 	contact_party: 'Contact party',
 	record_observation: 'Log finding',
@@ -55,6 +56,12 @@ function buildActionPayload(proposal: ProposedStaffAction, draft: Record<string,
 			if (!workId || !ownerTeam) return undefined
 			return { type: 'update_work', data: { workId, status, ownerTeam, dueAt, evidenceIds } }
 		}
+		case 'delete_work': {
+			const workId = str(draft, 'workId').trim()
+			const reason = str(draft, 'reason').trim()
+			if (!workId || !reason) return undefined
+			return { type: 'delete_work', data: { workId, reason } }
+		}
 		case 'send_update': {
 			const text = str(draft, 'text').trim()
 			const channel = str(draft, 'channel') === 'email' ? 'email' : 'web'
@@ -99,6 +106,7 @@ function previewSummary(proposal: ProposedStaffAction, data: Record<string, unkn
 				'Set status: ' + str(data, 'status', 'waiting').toUpperCase(),
 				str(data, 'ownerTeam'),
 			].filter(Boolean).join(' · ')
+		case 'delete_work': return str(data, 'reason')
 		case 'send_update':
 			return (str(data, 'channel') === 'email' ? 'Email: ' : 'Guest portal: ') + str(data, 'text')
 		case 'contact_party':
@@ -115,6 +123,7 @@ export function AiActionProposals({
 	callMode,
 	callState,
 	finalTranscriptCount,
+	allowInstructions = false,
 	refresh,
 	highlighted,
 	onProposalsUpdated,
@@ -124,6 +133,7 @@ export function AiActionProposals({
 	callMode?: string
 	callState?: string | null
 	finalTranscriptCount: number
+	allowInstructions?: boolean
 	refresh: () => Promise<OpsCase>
 	highlighted?: boolean
 	onProposalsUpdated?: (count: number) => void
@@ -131,6 +141,10 @@ export function AiActionProposals({
 }) {
 	const [response, setResponse] = useState<CaseProposalsResponse>()
 	const [loading, setLoading] = useState(false)
+	const [instruction, setInstruction] = useState('')
+	const [requestedInstruction, setRequestedInstruction] = useState<string>()
+	const requestSequence = useRef(0)
+	const approvalKey = useRequestKey()
 	const [loadError, setLoadError] = useState('')
 	const [editingId, setEditingId] = useState<string | null>(null)
 	const [drafts, setDrafts] = useState<Record<string, Record<string, unknown>>>({})
@@ -143,11 +157,13 @@ export function AiActionProposals({
 	const onUpdatedRef = useRef(onProposalsUpdated)
 	useEffect(() => { onUpdatedRef.current = onProposalsUpdated }, [onProposalsUpdated])
 
-	const fetchProposals = useCallback(async (forceRefresh = false) => {
+	const fetchProposals = useCallback(async (forceRefresh = false, requested?: string) => {
+		const sequence = ++requestSequence.current
 		setLoading(true)
 		setLoadError('')
 		try {
-			const data = await opsApi.proposals(item.caseId, forceRefresh)
+			const data = await opsApi.proposals(item.caseId, forceRefresh, requested)
+			if (sequence !== requestSequence.current) return
 			setResponse(data)
 			const sig = data.proposals.map(p => p.proposalId).join('|') + ':' + data.transcriptCount
 			if (hasLoadedOnce.current && sig !== lastGeneratedRef.current && data.proposals.length > 0) {
@@ -157,17 +173,17 @@ export function AiActionProposals({
 			lastGeneratedRef.current = sig
 			if (forceRefresh) setDismissedIds({})
 		} catch (cause) {
-			setLoadError(errorText(cause))
+			if (sequence === requestSequence.current) setLoadError(errorText(cause))
 		} finally {
-			setLoading(false)
+			if (sequence === requestSequence.current) setLoading(false)
 		}
 	}, [item.caseId])
 
 	useEffect(() => {
 		const delay = hasLoadedOnce.current ? 750 : 0
-		const timer = setTimeout(() => { void fetchProposals(false) }, delay)
+		const timer = setTimeout(() => { void fetchProposals(false, requestedInstruction) }, delay)
 		return () => clearTimeout(timer)
-	}, [fetchProposals, finalTranscriptCount, callMode, callState])
+	}, [fetchProposals, finalTranscriptCount, callMode, callState, requestedInstruction])
 
 	function currentDraft(proposal: ProposedStaffAction) {
 		return drafts[proposal.proposalId] ?? proposal.data
@@ -194,28 +210,24 @@ export function AiActionProposals({
 			delete next[proposal.proposalId]
 			return next
 		})
-		const runWithVersion = async (version: number, attempt: number) => opsApi.action(item.caseId, {
-			...action,
-			expectedVersion: version,
-			requestId: `prop-${proposal.proposalId}-${Date.now()}-${attempt}`,
-		})
+		const body = { ...action, expectedVersion: item.version }
 		try {
-			try {
-				await runWithVersion(item.version, 1)
-			} catch (cause) {
-				if (cause instanceof ApiError && cause.status === 409) {
-					const latest = await refresh()
-					await runWithVersion(latest.version, 2)
-				} else {
-					throw cause
-				}
-			}
-			await refresh()
+			await opsApi.action(item.caseId, { ...body, requestId: approvalKey.for(body) })
+			approvalKey.reset()
 			setApprovedIds(prev => ({ ...prev, [proposal.proposalId]: 'Approved · Executed' }))
 			setEditingId(current => current === proposal.proposalId ? null : current)
 			onExecuted?.(proposal.actionType, proposal.title)
+			await refresh()
 		} catch (cause) {
-			setCardErrors(prev => ({ ...prev, [proposal.proposalId]: errorText(cause) }))
+			let message = errorText(cause)
+			if (cause instanceof ApiError && cause.status === 409) {
+				approvalKey.reset()
+				try {
+					await refresh()
+					message = 'Case refreshed. Review the current ticket before approving again.'
+				} catch { message = 'The case changed. Refresh the workspace before approving again.' }
+			}
+			setCardErrors(prev => ({ ...prev, [proposal.proposalId]: message }))
 		} finally {
 			setBusyId(null)
 		}
@@ -241,11 +253,28 @@ export function AiActionProposals({
 				type="button"
 				className="secondary compact-btn"
 				disabled={loading}
-				onClick={() => void fetchProposals(true)}
+				onClick={() => void fetchProposals(true, requestedInstruction)}
 			>
 				{loading ? 'Analyzing…' : 'Refresh options'}
 			</button>
 		</div>
+
+		{allowInstructions && <form className="voice-action-request" onSubmit={event => {
+			event.preventDefault()
+			const requested = instruction.trim()
+			if (!requested) return
+			if (requested === requestedInstruction) void fetchProposals(true, requested)
+			else setRequestedInstruction(requested)
+		}}>
+			<label>Ask for a case action
+				<input value={instruction} onChange={event => setInstruction(event.target.value)} maxLength={1500} placeholder="Create a ticket, email the guest…" />
+			</label>
+			<button type="submit" className="secondary compact-btn" disabled={loading || !instruction.trim()}>Draft action</button>
+			{requestedInstruction && <button type="button" className="secondary compact-btn" onClick={() => {
+				setRequestedInstruction(undefined)
+				setInstruction('')
+			}}>Show suggested actions</button>}
+		</form>}
 
 		{response?.summary && <p className="proposals-summary">{response.summary}</p>}
 		{loadError && <p className="muted">Could not load AI action options: {loadError}</p>}
@@ -330,6 +359,10 @@ export function AiActionProposals({
 							</label>
 						</div>}
 
+						{proposal.actionType === 'delete_work' && <label>Reason for deleting
+							<textarea rows={2} value={str(draft, 'reason')} onChange={event => patchDraft(proposal, { reason: event.target.value })} />
+						</label>}
+
 						{proposal.actionType === 'send_update' && <>
 							<label>Channel
 								<select value={str(draft, 'channel', 'web')} onChange={e => patchDraft(proposal, { channel: e.target.value })}>
@@ -403,7 +436,7 @@ export function AiActionProposals({
 							disabled={Boolean(busyId)}
 							onClick={() => void approve(proposal)}
 						>
-							{isBusy ? 'Running…' : isEditing ? 'Save & Approve' : 'Yes · Approve'}
+							{isBusy ? 'Running…' : proposal.actionType === 'delete_work' ? 'Approve deletion' : isEditing ? 'Save & Approve' : 'Yes · Approve'}
 						</button>
 						<button
 							type="button"

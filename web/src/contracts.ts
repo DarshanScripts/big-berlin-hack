@@ -34,12 +34,13 @@ export const callerContextSummary = z.object({
 export type CallerContextSummary = z.infer<typeof callerContextSummary>
 
 export const callMode = z.enum(['intake', 'autonomous', 'handoff_pending', 'staff_assist', 'staff_only', 'ended'])
-export const callReceipt = z.object({ callId: z.string(), caseId: z.string().nullable().optional(), mode: callMode, version: z.number().int() })
-export const callState = callReceipt.extend({
+const callIdentity = z.object({ callId: z.string(), caseId: z.string().nullable().optional(), mode: callMode, version: z.number().int() })
+export const callState = callIdentity.extend({
 	state: z.enum(['ringing', 'connected', 'failed', 'callback', 'ended']).nullish(),
 	terminalReason: z.string().nullish(), summary: z.string().optional(), evidenceIds: z.array(z.string()).optional(),
 	callerContext: callerContextSummary.nullish(),
 })
+export const callReceipt = callState
 export const callOffer = callState.extend({
 	caseId: z.string().nullable(), summary: z.string(), evidenceIds: z.array(z.string()),
 })
@@ -121,6 +122,7 @@ export type StaffAction =
 	| { type: 'contact_party'; data: { contactId: string; channel: 'phone' | 'email'; purpose: string; message: string } }
 	| { type: 'record_observation'; data: { kind: string; sourceRef: string; summary: string } }
 	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[] } }
+	| { type: 'delete_work'; data: { workId: string; reason: string } }
 	| { type: 'request_lookup'; data: { callId: string; question: string } }
 	| { type: 'create_work'; data: { kind: string; detail?: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
 	| { type: 'schedule_followup'; data: { dueAt: string; purpose: string } }
@@ -128,6 +130,7 @@ export type StaffAction =
 export const proposedActionType = z.enum([
 	'create_work',
 	'update_work',
+	'delete_work',
 	'send_update',
 	'contact_party',
 	'record_observation',

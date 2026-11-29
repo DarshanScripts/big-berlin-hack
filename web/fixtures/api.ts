@@ -12,6 +12,7 @@ export function createFixtureApi() {
 	let nextId = 0
 	const events: StaffEvent[] = []
 	const listeners = new Map<string, Set<(event: StaffEvent) => void>>()
+	const opsListeners = new Set<() => void>()
 	const requests = new Map<string, { fingerprint: string; response: FixtureResponse }>()
 	const id = () => 'fixture-' + ++nextId
 
@@ -20,6 +21,7 @@ export function createFixtureApi() {
 		const envelope = { ...event, caseId, eventId: resumable ? id() : null, occurredAt: now() }
 		if (resumable) events.push(envelope)
 		listeners.get(caseId)?.forEach(listener => listener(envelope))
+		if (event.type === 'case.updated' || event.type === 'call.state') opsListeners.forEach(listener => listener())
 	}
 
 	function changeCall(update: Partial<CallOffer>) {
@@ -60,6 +62,10 @@ export function createFixtureApi() {
 			if (!item) return
 			const final = { ...segment, segmentId: id(), text: 'Is the heating repair still open?', isFinal: true }
 			emit('case-s01', { type: 'transcript.segment', data: final })
+			emit('case-s01', { type: 'transcript.segment', data: {
+				...final, segmentId: id(), sequence: 2, speaker: 'staff',
+				text: 'I will check the repair record and confirm the next visit.',
+			} })
 			suggest(item, final.segmentId)
 		}, 550)
 	}
@@ -88,6 +94,21 @@ export function createFixtureApi() {
 		return result
 
 		function dispatch(): FixtureResponse {
+			if (method === 'GET' && path === '/api/ops/portfolio') return accepted(200, { units: [], buildings: [], sharedLinks: [] })
+			if (method === 'POST' && path === '/api/internal/voice/fixture/reset') {
+				const item = heatingCase()
+				cases.set(item.caseId, item)
+				offer = heatingOffer()
+				for (let index = events.length - 1; index >= 0; index--) {
+					if (events[index].caseId === item.caseId) events.splice(index, 1)
+				}
+				opsListeners.forEach(listener => listener())
+				return accepted(204)
+			}
+			if (method === 'POST' && path === '/api/internal/voice/fixture/finish') {
+				changeCall({ mode: 'ended', state: 'ended' })
+				return accepted(204)
+			}
 			if (method === 'POST' && path === '/api/session/enroll') return accepted(204)
 			if (method === 'POST' && path === '/api/guest/phone-code') return accepted(200, { code: '493821', dialNumber: '+12025550117', expiresAt: new Date(Date.now() + 10 * 60_000).toISOString() })
 			if (method === 'POST' && path === '/api/guest/cases') {
@@ -170,7 +191,18 @@ export function createFixtureApi() {
 				return accepted(202, { eventId: id(), caseId: item.caseId })
 			}
 			if (method === 'GET' && area === 'ops' && operation === 'context') return accepted(200, buildContext(item))
-			if (method === 'POST' && area === 'ops' && operation === 'proposals') return buildProposals(item)
+			if (method === 'POST' && area === 'ops' && operation === 'proposals') {
+				const instruction = 'instruction' in data && typeof data.instruction === 'string' ? data.instruction : ''
+				const target = item.workItems.find(work => work.scope !== 'building' && instruction.toLowerCase().includes(work.kind.toLowerCase()))
+				if (/^delete\b/i.test(instruction) && target) return accepted(200, {
+					caseId: item.caseId, source: 'derived', summary: 'Review this requested deletion.',
+					transcriptCount: 0, generatedAt: now(), proposals: [{
+						proposalId: 'delete-' + target.workId, priority: 'high', actionType: 'delete_work', title: 'Delete ' + target.kind,
+						rationale: instruction, data: { workId: target.workId, reason: instruction },
+					}],
+				})
+				return buildProposals(item)
+			}
 			if (method === 'POST' && area === 'ops' && operation === 'actions') return staffAction(item, data)
 			return failure(404, 'Fixture route not found.')
 		}
@@ -407,6 +439,13 @@ export function createFixtureApi() {
 				}
 				break
 			}
+			case 'delete_work': {
+				const workId = 'workId' in payload ? payload.workId : undefined
+				const work = item.workItems.find(entry => entry.workId === workId)
+				if (!work || work.scope === 'building') return failure(422, 'Select a nonshared ticket.')
+				item.workItems = item.workItems.filter(entry => entry !== work)
+				break
+			}
 			case 'send_update':
 			case 'contact_party': {
 				communicationId = id()
@@ -424,5 +463,8 @@ export function createFixtureApi() {
 		return accepted(202, { eventId: id(), caseId: item.caseId, version: item.version, communicationId })
 	}
 
-	return { handle, subscribe }
+	return { handle, subscribe, subscribeOps(listener: () => void) {
+		opsListeners.add(listener)
+		return () => opsListeners.delete(listener)
+	} }
 }

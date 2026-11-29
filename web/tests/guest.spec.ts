@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test.use({ viewport: { width: 390, height: 844 } })
 
 test('S09 guest reports, retries a failed turn, then sees confirmed closure', async ({ page }) => {
-	await page.goto('/')
+	await page.goto('/help')
 	await expect(page.getByRole('heading', { name: 'Get Help' })).toBeVisible()
 	await page.keyboard.press('Tab')
 	await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()

@@ -1,0 +1,205 @@
+body:has(.hv3-main) {
+	height: 100dvh;
+	min-height: 100dvh;
+	overflow: hidden;
+	background-color: #ffffff;
+	background-image: none;
+}
+
+.hv3-main {
+	width: 100vw;
+	height: 100dvh;
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	overflow: hidden;
+}
+
+.hv3-page {
+	--hv3-serif: "STK Saga", "Fraunces", Georgia, serif;
+	--hv3-sans: "Neue Haas Grotesk Display Pro", system-ui, -apple-system, sans-serif;
+	--hv3-ink: #111c2e;
+	position: relative;
+	width: 100%;
+	height: 100%;
+	background-color: #ffffff;
+	color: var(--hv3-ink);
+	font-family: var(--hv3-sans);
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
+	padding: clamp(1.35rem, 3.2vh, 2.35rem) 1.5rem clamp(1.25rem, 2.8vh, 2rem);
+	overflow: hidden;
+}
+
+.hv3-header {
+	position: relative;
+	z-index: 3;
+	text-align: center;
+	flex-shrink: 0;
+}
+
+.hv3-page .home-headline {
+	font-family: var(--hv3-serif);
+	font-variation-settings: "opsz" 72, "SOFT" 55, "WONK" 1;
+	font-size: clamp(2.35rem, 4.8vw, 4.15rem);
+	font-weight: 400;
+	line-height: 1.06;
+	letter-spacing: -0.028em;
+	color: var(--hv3-ink);
+	margin: 0;
+	white-space: nowrap;
+	min-height: 1.12em;
+}
+
+.hv3-page .home-headline-fx {
+	display: inline-block;
+	white-space: pre;
+	font-variant-numeric: tabular-nums;
+}
+
+.hv3-stage {
+	position: relative;
+	z-index: 2;
+	flex: 1 1 auto;
+	width: 100%;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	margin: -0.65rem 0 -0.5rem;
+}
+
+.hv3-shelf-svg {
+	width: min(96vw, 1340px);
+	height: min(83dvh, 800px);
+	max-width: 100%;
+	max-height: 100%;
+	overflow: visible;
+}
+
+.hv3-home-hit {
+	cursor: pointer;
+	outline: none;
+}
+
+.hv3-home-hit:focus-visible polygon {
+	stroke: #0d4ca6;
+	stroke-width: 1.6;
+}
+
+.hv3-plaque-mark {
+	font-family: var(--hv3-sans);
+	font-size: 16px;
+	font-weight: 700;
+	fill: #7f90ab;
+	letter-spacing: -0.04em;
+	user-select: none;
+}
+
+.hv3-pill-text {
+	font-family: var(--hv3-sans);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	user-select: none;
+}
+
+.hv3-footer {
+	position: relative;
+	z-index: 3;
+	flex-shrink: 0;
+}
+
+.hv3-cta {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0.78rem 1.85rem;
+	border-radius: 999px;
+	background-color: #111c2e;
+	color: #ffffff;
+	border: 1px solid rgba(17, 28, 46, 0.16);
+	font-family: var(--hv3-sans);
+	font-size: 0.9rem;
+	font-weight: 500;
+	letter-spacing: -0.005em;
+	line-height: 1;
+	text-decoration: none;
+	box-shadow: 0 8px 22px rgba(17, 28, 46, 0.14);
+	transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.hv3-cta:hover {
+	background-color: #0d4ca6;
+	color: #ffffff;
+	transform: translateY(-1px);
+}
+
+.hv3-cta:focus-visible {
+	outline: 2px solid #0d4ca6;
+	outline-offset: 3px;
+}
+
+@keyframes hv3Radar {
+	0% {
+		transform: scale(0.72);
+		opacity: 0.8;
+	}
+	100% {
+		transform: scale(2.1);
+		opacity: 0;
+	}
+}
+
+@keyframes hv3PillPop {
+	0% {
+		transform: translateY(5px) scale(0.92);
+		opacity: 0;
+	}
+	100% {
+		transform: translateY(0) scale(1);
+		opacity: 1;
+	}
+}
+
+.hv3-radar-ring {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: hv3Radar 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.hv3-radar-ring-delay {
+	animation-delay: 0.72s;
+}
+
+.hv3-signal-pill,
+.hv3-outcome-pill {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: hv3PillPop 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (max-width: 640px) {
+	.hv3-page {
+		padding: 1.5rem 0.75rem 1.5rem;
+	}
+
+	.hv3-page .home-headline {
+		font-size: clamp(2.1rem, 10.5vw, 3.1rem);
+	}
+
+	.hv3-shelf-svg {
+		width: 98vw;
+		height: 68dvh;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.hv3-radar-ring,
+	.hv3-signal-pill,
+	.hv3-outcome-pill {
+		animation: none;
+	}
+}

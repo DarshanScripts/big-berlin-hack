@@ -67,7 +67,7 @@ export function useStaffCase(caseId: string) {
 	const [error, setError] = useState('')
 	const [connection, setConnection] = useState<'connecting' | 'live' | 'reconnecting'>('connecting')
 	const [segments, setSegments] = useState<TranscriptSegment[]>([])
-	const [suggestion, setSuggestion] = useState<Suggestion>()
+	const [suggestions, setSuggestions] = useState<Suggestion[]>([])
 	const [call, setCall] = useState<CallState>()
 	const [signals, setSignals] = useState<TimelineEvent[]>([])
 	const [activeSections, setActiveSections] = useState<Partial<Record<LiveSection, number>>>({})
@@ -214,7 +214,9 @@ export function useStaffCase(caseId: string) {
 						lastSuggestionId.current = incoming.suggestionId
 						markSection('suggestion', 'New cited RAG guidance ready')
 					}
-					setSuggestion(current => !current || incoming.createdAt >= current.createdAt ? incoming : current)
+					setSuggestions(current => current.some(entry => entry.suggestionId === incoming.suggestionId)
+						? current.map(entry => entry.suggestionId === incoming.suggestionId ? incoming : entry)
+						: [...current, incoming])
 					break
 				}
 			}
@@ -265,7 +267,11 @@ export function useStaffCase(caseId: string) {
 	const active = snapshot?.activeCall
 	const shownCall = active && (!call || active.callId !== call.callId || active.version > call.version) ? active : call ?? active
 	const savedSuggestion = snapshot?.latestSuggestion
-	const latestSuggestion = savedSuggestion && (!suggestion || savedSuggestion.createdAt > suggestion.createdAt) ? savedSuggestion : suggestion
+	const guidance = savedSuggestion && !suggestions.some(entry => entry.suggestionId === savedSuggestion.suggestionId)
+		? [...suggestions, savedSuggestion] : suggestions
+	const latestSuggestion = guidance.reduce<Suggestion | undefined>(
+		(latest, entry) => !latest || entry.createdAt >= latest.createdAt ? entry : latest, undefined,
+	)
 	return {
 		snapshot,
 		error,
@@ -274,6 +280,7 @@ export function useStaffCase(caseId: string) {
 		segments,
 		signals,
 		latestSuggestion,
+		suggestions: guidance,
 		call: shownCall,
 		syncCall,
 		refreshCall,

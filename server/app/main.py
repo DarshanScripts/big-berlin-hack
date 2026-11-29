@@ -1,13 +1,15 @@
 import asyncio
+import base64
+import binascii
 import hmac
 import json
 import re
 from collections import deque
 from itertools import count
-from threading import Lock
+from threading import Event, Lock
 import secrets
 from contextlib import asynccontextmanager, suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
@@ -450,8 +452,17 @@ async def get_case_proposals(
         voice_configured=bool(settings.voice_service_token),
         allow_llm=True,
         force_refresh=force_refresh,
+        instruction=body.instruction if body else None,
     )
     return c.CaseProposalsResponse.model_validate(result)
+
+
+def record_work_change(db, item, work, operation, actor, reason=None):
+    append_event(db, item["caseId"], "work.changed", {
+        "workId": work["workId"], "kind": work["kind"], "operation": operation,
+        "status": work["status"], "ownerTeam": work["ownerTeam"], "dueAt": work["dueAt"],
+        "actor": actor, "reason": reason,
+    })
 
 
 @app.post("/api/ops/cases/{case_id}/actions", response_model=c.ActionReceipt, status_code=202)
@@ -567,6 +578,7 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                         )
                         enqueue(db, "followup", case_id, {"dueAt": confirm_due, "purpose": "Confirm fix with guest"})
                         item["nextUpdateAt"] = confirm_due
+                record_work_change(db, item, work, "updated", user["id"])
                 if work["scope"] == "building":
                     siblings = db.execute("SELECT id, snapshot FROM cases WHERE org=? AND id!=?", (row["org"], case_id)).fetchall()
                     for sib in siblings:
@@ -575,10 +587,30 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                         for swork in ssnap.get("workItems", []):
                             if swork["workId"] == work["workId"]:
                                 swork.update(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
+                                record_work_change(db, ssnap, swork, "updated", user["id"])
                                 changed = True
                         if changed:
                             outreach.apply_resolution(db, ssnap)
                             save_case(db, ssnap, "shared_work_updated")
+            elif isinstance(body, c.DeleteWork):
+                work = next((entry for entry in item["workItems"] if entry["workId"] == data.workId), None)
+                if not work:
+                    raise Problem(404, "work_missing", "Work item not found.")
+                if work["scope"] == "building":
+                    raise Problem(409, "shared_work", "Shared tickets must be updated across the building.")
+                if not data.reason.strip():
+                    raise Problem(422, "removal_reason", "Enter why this ticket should be deleted.")
+                item["workItems"].remove(work)
+                record_work_change(db, item, work, "deleted", user["id"], data.reason.strip())
+                if item["nextUpdateAt"] == work["dueAt"]:
+                    followups = db.execute(
+                        """SELECT json_extract(payload,'$.dueAt') AS due FROM jobs
+                           WHERE case_id=? AND kind='followup' AND state='queued'""",
+                        (case_id,),
+                    ).fetchall()
+                    deadlines = [entry["dueAt"] for entry in item["workItems"] if entry["status"] != "done"]
+                    deadlines.extend(row["due"] for row in followups if row["due"])
+                    item["nextUpdateAt"] = min(deadlines, key=datetime.fromisoformat, default=None)
             elif isinstance(body, c.CreateWork):
                 if data.dueAt.utcoffset() is None:
                     raise Problem(422, "due_at_invalid", "Supply a due time with a timezone.")
@@ -605,6 +637,7 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     blocking=data.blocking,
                 )
                 item["workItems"].append(new_work)
+                record_work_change(db, item, new_work, "created", user["id"])
                 item["nextUpdateAt"] = data.dueAt.isoformat()
                 item["evidence"].append(dict(
                     evidenceId=f"ticket-{work_id[:10]}",
@@ -632,6 +665,7 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                             ssnap = json.loads(sib["snapshot"])
                             if ssnap.get("status") != "closed" and not any(w["workId"] == work_id for w in ssnap["workItems"]):
                                 ssnap["workItems"].append(dict(new_work))
+                                record_work_change(db, ssnap, new_work, "created", user["id"])
                                 save_case(db, ssnap, "shared_work_linked")
             elif isinstance(body, c.ScheduleFollowup):
                 if data.dueAt.utcoffset() is None:
@@ -652,7 +686,8 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                        confirmed_at=excluded.confirmed_at, communication_id=NULL""",
                     (case_id, evidence["evidenceId"], evidence["effectiveAt"]),
                 )
-            outreach.apply_resolution(db, item)
+            if not isinstance(body, c.DeleteWork):
+                outreach.apply_resolution(db, item)
             event_id = save_case(db, item, body.type)
             return dict(eventId=event_id, caseId=case_id, version=item["version"], communicationId=communication_id)
 
@@ -698,6 +733,41 @@ async def events(case_id: str, request: Request, last_event_id: Annotated[str | 
                 interim_cursor = sequence
             if not rows:
                 await asyncio.sleep(0.25)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/ops/live", response_class=StreamingResponse)
+async def ops_live(request: Request, user=Depends(staff)):
+    def revision():
+        with transaction() as db:
+            cases = db.execute(
+                """SELECT MAX(e.seq) FROM cases c JOIN events e ON e.case_id=c.id
+                   WHERE c.org=? AND e.type IN ('case.updated','work.changed','call.state','handoff.requested')""",
+                (user["org"],),
+            ).fetchone()[0]
+            unlinked = db.execute(
+                "SELECT payload FROM unlinked_calls WHERE org=? ORDER BY call_id", (user["org"],)
+            ).fetchall()
+            feed = db.execute(
+                "SELECT MAX(rowid) FROM source_records WHERE org=? AND id GLOB 'feed-*'", (user["org"],)
+            ).fetchone()[0]
+        return cases, tuple(row["payload"] for row in unlinked), feed
+
+    async def stream():
+        previous = await asyncio.to_thread(revision)
+        yield ": connected\n\n"
+        heartbeat = 0
+        while not await request.is_disconnected():
+            await asyncio.sleep(1)
+            current = await asyncio.to_thread(revision)
+            heartbeat += 1
+            if current != previous:
+                previous = current
+                yield "event: ops.changed\ndata: {}\n\n"
+            elif heartbeat % 15 == 0:
+                yield ": heartbeat\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -1023,11 +1093,24 @@ class AgentChatTurn(c.Payload):
     text: str
 
 
+CHAT_FILE_BYTES = 5 * 1024 * 1024
+
+
+class AgentChatAttachment(c.Payload):
+    name: c.Key
+    mimeType: Literal[
+        "image/jpeg", "image/png", "image/webp", "application/pdf", "text/plain",
+        "audio/wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm",
+    ]
+    data: str = Field(min_length=1, max_length=4 * ((CHAT_FILE_BYTES + 2) // 3))
+
+
 class AgentChatRequest(c.Payload):
     scopeType: Literal["case", "situation", "global"] = "global"
     scopeId: str | None = None
     message: c.Text
-    history: list[AgentChatTurn] = []
+    history: list[AgentChatTurn] = Field(default_factory=list, max_length=6)
+    attachments: list[AgentChatAttachment] = Field(default_factory=list, max_length=3)
 
 
 class AgentCitation(c.Payload):
@@ -1077,6 +1160,19 @@ class OpsMetricsResponse(c.Payload):
 @app.post("/api/ops/agent/chat", response_model=AgentChatResponse)
 async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(staff)):
     same_origin(request)
+    attachments = []
+    byte_count = 0
+    for attachment in body.attachments:
+        try:
+            decoded = base64.b64decode(attachment.data, validate=True)
+        except binascii.Error:
+            raise Problem(422, "invalid_attachment", "Could not read the uploaded file.") from None
+        byte_count += len(decoded)
+        if not decoded or byte_count > CHAT_FILE_BYTES:
+            raise Problem(422, "invalid_attachment", "Attach up to 3 nonempty files totaling 5 MB.")
+        attachments.append((attachment.name, attachment.mimeType, decoded))
+    if attachments and not settings.google_api_key:
+        raise Problem(503, "attachment_provider_unavailable", "File analysis requires a configured Gemini model.")
     from .import_pack import REVISION
     from .knowledge import embedding as ch_embed, search as ch_search
 
@@ -1328,8 +1424,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
     elif embed_task is not None:
         embed_task.cancel()
 
-    result = await asyncio.to_thread(
-        answer_employee_rag,
+    options = dict(
         question=body.message,
         scope_title=scope_title,
         context_records=context_records,
@@ -1337,7 +1432,46 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
         work_items=work_items,
         history=[h.model_dump() for h in body.history],
     )
-    return AgentChatResponse.model_validate(result)
+    if attachments:
+        options["attachments"] = attachments
+    if "application/x-ndjson" not in request.headers.get("accept", ""):
+        result = await asyncio.to_thread(answer_employee_rag, **options)
+        return AgentChatResponse.model_validate(result)
+
+    async def stream():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict] = asyncio.Queue()
+        disconnected = Event()
+
+        def on_text(text: str):
+            if not disconnected.is_set():
+                loop.call_soon_threadsafe(queue.put_nowait, {"type": "text", "text": text})
+
+        async def generate():
+            try:
+                result = await asyncio.to_thread(answer_employee_rag, **options, on_text=on_text)
+                data = AgentChatResponse.model_validate(result).model_dump(mode="json")
+                await queue.put({"type": "done", "data": data})
+            except Problem as problem:
+                await queue.put({"type": "error", "message": problem.message})
+            except Exception:
+                await queue.put({"type": "error", "message": "The copilot could not complete this response."})
+
+        task = asyncio.create_task(generate())
+        try:
+            while True:
+                frame = await queue.get()
+                yield encode(frame) + "\n"
+                if frame["type"] != "text":
+                    break
+        finally:
+            disconnected.set()
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.get("/api/ops/metrics", response_model=OpsMetricsResponse)

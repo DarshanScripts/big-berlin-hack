@@ -18,30 +18,30 @@ export function useRequestKey() {
 export function usePoll<T>(load: () => Promise<T>, interval: number) {
 	const [data, setData] = useState<T>()
 	const [error, setError] = useState('')
-	const refresh = useCallback(async () => {
+	const request = useRef({ sequence: 0 })
+	const refresh = useCallback(async (throwOnError = false) => {
+		const sequence = ++request.current.sequence
 		try {
 			const result = await load()
-			setData(result)
-			setError('')
+			if (sequence === request.current.sequence) {
+				setData(result)
+				setError('')
+			}
 		} catch (cause) {
-			setError(errorText(cause))
+			if (sequence === request.current.sequence) setError(errorText(cause))
+			if (throwOnError) throw cause
 		}
 	}, [load])
 	useEffect(() => {
+		const generation = request.current
 		let active = true
 		let timer: ReturnType<typeof setTimeout>
 		async function poll() {
-			try {
-				const result = await load()
-				if (active) { setData(result); setError('') }
-			} catch (cause) {
-				if (active) setError(errorText(cause))
-			} finally {
-				if (active) timer = setTimeout(poll, interval)
-			}
+			await refresh()
+			if (active) timer = setTimeout(poll, interval)
 		}
 		void poll()
-		return () => { active = false; clearTimeout(timer) }
-	}, [load, interval])
+		return () => { active = false; generation.sequence++; clearTimeout(timer) }
+	}, [refresh, interval])
 	return { data, error, refresh }
 }

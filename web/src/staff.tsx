@@ -419,6 +419,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		const target: Record<ProposedActionType, LiveSection> = {
 			create_work: 'work',
 			update_work: 'work',
+			delete_work: 'work',
 			send_update: 'messages',
 			contact_party: 'communications',
 			record_observation: 'evidence',
