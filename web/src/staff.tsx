@@ -327,12 +327,40 @@ export function StaffPage({ path }: { path: string }) {
 	return caseId ? <StaffWorkspace caseId={decodeURIComponent(caseId)} /> : <OpsBoard />
 }
 
+const autoEnrolledTokens = new Set<string>()
+
 export function Enrollment() {
-	const [token, setToken] = useState(() => new URLSearchParams(location.search).get('token') ?? '')
-	const [destination, setDestination] = useState<'guest' | 'staff'>('guest')
+	const [initialParams] = useState(() => {
+		const params = new URLSearchParams(location.search)
+		return {
+			token: params.get('token') ?? '',
+			destination: (params.get('role') === 'staff' ? 'staff' : 'guest') as 'guest' | 'staff',
+			auto: params.get('auto') === '1',
+		}
+	})
+	const [token, setToken] = useState(initialParams.token)
+	const [destination, setDestination] = useState<'guest' | 'staff'>(initialParams.destination)
 	const [error, setError] = useState('')
-	const [busy, setBusy] = useState(false)
-	useEffect(() => { if (location.search) history.replaceState(null, '', location.pathname) }, [])
+	const [busy, setBusy] = useState(() => Boolean(initialParams.auto && initialParams.token.trim()))
+
+	useEffect(() => {
+		if (location.search) history.replaceState(null, '', location.pathname)
+		const trimmed = initialParams.token.trim()
+		if (!initialParams.auto || !trimmed || autoEnrolledTokens.has(trimmed)) return
+		autoEnrolledTokens.add(trimmed)
+		void fetch('/api/session/enroll', {
+			method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ token: trimmed }),
+		}).then(response => {
+			if (response.status !== 204) throw new Error('This enrollment link could not be used.')
+			sessionStorage.removeItem('arbioRecentCase')
+			location.replace(initialParams.destination === 'staff' ? '/ops' : '/')
+		}).catch(cause => {
+			setError(errorText(cause))
+			setBusy(false)
+		})
+	}, [initialParams])
+
 	return <>
 		<PageTitle>Sign in to Arbio Support</PageTitle>
 		<form className="card form" onSubmit={async event => {
