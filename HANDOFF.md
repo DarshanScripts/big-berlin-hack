@@ -1,5 +1,7 @@
 # Arbio Developer & Agent Handoff (`develop`)
 
+> For the standalone LiveKit, Gradium, and Gemini phone rehearsal, see [Phone agent handoff](integrations/phone-agent/handoff.md). It covers credentials, inbound calls, interactive callbacks, and the case API integration seam.
+
 Hand this file directly to an AI coding agent or teammate picking up from the `develop` branch.
 
 ## 1. Current State & Branch

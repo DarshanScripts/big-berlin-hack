@@ -49,6 +49,8 @@ Publish an `.env.example` with empty credential fields during implementation. Re
 
 Use team-controlled phones and inboxes for the live demo. Load the pack's property and support history, then bind scenario roles to those contacts server-side. Seeded contact information serves as historical data. [Vonage Voice webhooks](https://developer.vonage.com/en/voice/voice-api/webhook-reference) · [Vonage signed webhooks](https://developer.vonage.com/en/getting-started/concepts/webhooks) · [Resend verified webhooks](https://resend.com/docs/webhooks/verify-webhooks-requests) · [Resend receiving](https://resend.com/docs/dashboard/receiving/introduction)
 
+The [standalone phone agent](integrations/phone-agent/handoff.md) rehearses LiveKit SIP intake and interactive callbacks. Wire its tools and consented transcript events into the authenticated case API during integration.
+
 ## Domain and data contracts
 
 Use opaque IDs for app records. Preserve the dataset's resource IDs as external references. Use camelCase JSON fields and RFC 3339 UTC timestamps. Every stored object belongs to an organization. A case provides the reservation and unit context for every downstream operation.

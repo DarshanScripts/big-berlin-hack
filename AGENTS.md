@@ -15,7 +15,7 @@
 
 ## Remaining work
 
-- Integrate the teammate's voice service and verify the real S01 takeover, transcript, and callback flow.
+- The standalone [phone agent handoff](integrations/phone-agent/handoff.md) covers inbound SIP and interactive callbacks. Connect it to the authenticated case API and verify the S01 takeover, transcript, and callback flow.
 - Verify hosted ClickHouse import and retrieval, plus Resend delivery and replies using team-controlled accounts. Finish shared repairs and automated follow-up scheduling.
 - Use [plan.md](plan.md) for product acceptance criteria, the [web runbook](web/README.md) for frontend checks, and `server/tests/` for the case API tests.
 
