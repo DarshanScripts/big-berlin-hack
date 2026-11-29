@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import secrets
+import time
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -63,6 +64,7 @@ class VoiceCallSession:
     suggestion_task: asyncio.Task[None] | None = None
     stt_queues: dict[str, asyncio.Queue[bytes | None]] = field(default_factory=dict)
     stt_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
+    stt_last_start: dict[str, float] = field(default_factory=dict)
     sequence: int = 0
     buffer_cleared_count: int = 0
     dtmf_decoder: InbandDtmfDecoder = field(default_factory=InbandDtmfDecoder)
@@ -471,22 +473,27 @@ class VoiceService:
         question: str,
         segment_id: str | None,
     ) -> None:
-        ev_resp = await client.post(
-            f"/api/internal/voice/cases/{case_id}/evidence",
-            json={"orgId": org_id, "query": question},
-        )
+        ev_resp = None
+        try:
+            ev_resp = await client.post(
+                f"/api/internal/voice/cases/{case_id}/evidence",
+                json={"orgId": org_id, "query": question},
+            )
+        except Exception as exc:
+            log.warning("Suggestion evidence lookup fallback call=%s err=%s", call_id, exc)
         case_resp = await client.get(f"/api/internal/voice/cases/{case_id}", params={"orgId": org_id})
         if case_resp.status_code != 200:
             return
         snapshot = case_resp.json()
         evidence = list(snapshot.get("evidence", []))
-        if ev_resp.status_code == 200:
+        if ev_resp is not None and ev_resp.status_code == 200:
             known = {e["evidenceId"] for e in evidence}
             for item in ev_resp.json().get("evidence", []):
                 if item["evidenceId"] not in known:
                     evidence.append(item)
 
-        suggestion = build_call_suggestion(
+        suggestion = await asyncio.to_thread(
+            build_call_suggestion,
             case_id=case_id,
             call_id=call_id,
             question=question,
@@ -606,7 +613,11 @@ class VoiceService:
     def _start_stt(self, session: VoiceCallSession, speaker: str) -> None:
         if speaker in session.stt_tasks and not session.stt_tasks[speaker].done():
             return
-        q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=128)
+        now_ts = time.monotonic()
+        if now_ts - session.stt_last_start.get(speaker, 0.0) < 1.5:
+            return
+        session.stt_last_start[speaker] = now_ts
+        q: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=512)
         session.stt_queues[speaker] = q
 
         async def _cb(text: str, is_final: bool) -> None:
@@ -636,12 +647,18 @@ class VoiceService:
                 self._pause_session_assist(session.call_id)
                 async with self._client() as client:
                     await self._request_handoff(client, session, "unverified_caller", [])
-                await self._speak_autonomous(session, "Connecting you to a team member. Please stay on the line.", allow_modes=("handoff_pending",))
+                await self._speak_autonomous(
+                    session,
+                    "Connecting you to a team member. Please stay on the line.",
+                    allow_modes=("handoff_pending",),
+                    wait=False,
+                )
                 return
             await self._speak_autonomous(
                 session,
                 "Please type or say your six digit code now, or press zero for a team member.",
                 allow_modes=("voice_verify",),
+                wait=False,
             )
             return
 
@@ -659,6 +676,7 @@ class VoiceService:
                 session,
                 "Please press 1 or say yes to consent, or press 2 or say no for a person.",
                 allow_modes=("voice_consent",),
+                wait=False,
             )
             return
 
@@ -727,13 +745,24 @@ class VoiceService:
                     if case_resp.status_code != 200:
                         return
                     snapshot = case_resp.json()
-                    ev_resp = await client.post(
-                        f"/api/internal/voice/cases/{session.case_id}/evidence",
-                        json={"orgId": session.org_id, "query": redacted},
-                    )
-                    version = ev_resp.json()["version"] if ev_resp.status_code == 200 else snapshot["version"]
+                    version = snapshot["version"]
                     evidence = list(snapshot.get("evidence", []))
-                    reply_text, handoff_reason, cited = draft_autonomous_reply(
+                    try:
+                        ev_resp = await client.post(
+                            f"/api/internal/voice/cases/{session.case_id}/evidence",
+                            json={"orgId": session.org_id, "query": redacted},
+                        )
+                        if ev_resp.status_code == 200:
+                            ev_body = ev_resp.json()
+                            version = ev_body.get("version", version)
+                            known_ids = {e["evidenceId"] for e in evidence}
+                            for item in ev_body.get("evidence", []):
+                                if item["evidenceId"] not in known_ids:
+                                    evidence.append(item)
+                    except Exception as exc:
+                        log.warning("Voice evidence lookup fallback call=%s err=%s", session.call_id, exc)
+                    reply_text, handoff_reason, cited = await asyncio.to_thread(
+                        draft_autonomous_reply,
                         case_snapshot=snapshot,
                         evidence=evidence,
                         latest_guest_text=redacted,
@@ -741,8 +770,10 @@ class VoiceService:
                     )
                     if handoff_reason:
                         await self._request_handoff(client, session, handoff_reason, cited)
+                        if reply_text and session.external_ws is not None and self.speech.is_configured:
+                            await self._speak_autonomous(session, reply_text, allow_modes=("handoff_pending",), wait=False)
                     else:
-                        await client.post(
+                        reply_resp = await client.post(
                             f"/api/internal/voice/cases/{session.case_id}/reply",
                             json={
                                 "orgId": session.org_id,
@@ -751,8 +782,23 @@ class VoiceService:
                                 "text": reply_text,
                             },
                         )
-                    if reply_text and session.external_ws is not None and session.mode == "autonomous":
-                        await self._speak_autonomous(session, reply_text)
+                        if reply_resp.status_code == 409:
+                            fresh = await client.get(
+                                f"/api/internal/voice/cases/{session.case_id}",
+                                params={"orgId": session.org_id},
+                            )
+                            if fresh.status_code == 200:
+                                await client.post(
+                                    f"/api/internal/voice/cases/{session.case_id}/reply",
+                                    json={
+                                        "orgId": session.org_id,
+                                        "requestId": f"voice-reply-{seg_id}-r1",
+                                        "expectedVersion": fresh.json()["version"],
+                                        "text": reply_text,
+                                    },
+                                )
+                        if reply_text and session.external_ws is not None and session.mode == "autonomous":
+                            await self._speak_autonomous(session, reply_text, wait=False)
 
     async def _verify_voice_code(self, session: VoiceCallSession, code: str) -> None:
         async with self._client() as client:
@@ -769,6 +815,7 @@ class VoiceService:
                 session,
                 "Reservation verified. Press 1 or say yes to consent to AI transcription and live assistance, or press 2 or say no for a person.",
                 allow_modes=("voice_consent",),
+                wait=False,
             )
             return
         session.inband_digits = ""
@@ -776,6 +823,7 @@ class VoiceService:
             session,
             "That six digit code was not valid. Please enter or say your six digit code again, or press zero for a team member.",
             allow_modes=("voice_verify",),
+            wait=False,
         )
 
     async def _apply_voice_consent(self, session: VoiceCallSession, consented: bool) -> None:
@@ -784,7 +832,11 @@ class VoiceService:
             session.caller_consented = True
             session.mode = "autonomous"
             log.info("Consent granted for call=%s", session.call_id)
-            await self._speak_autonomous(session, "Thank you. You are connected to Arbio support. How can I help you today?")
+            await self._speak_autonomous(
+                session,
+                "Thank you. You are connected to Arbio support. How can I help you today?",
+                wait=False,
+            )
             return
         session.caller_consented = False
         self._pause_session_assist(session.call_id)
@@ -794,6 +846,7 @@ class VoiceService:
             session,
             "Transcription is disabled. Connecting you directly to a team member.",
             allow_modes=("handoff_pending",),
+            wait=False,
         )
 
     async def _handle_inband_key(self, session: VoiceCallSession, key: str) -> None:
@@ -806,7 +859,12 @@ class VoiceService:
                     self._pause_session_assist(session.call_id)
                     async with self._client() as client:
                         await self._request_handoff(client, session, "unverified_caller", [])
-                    await self._speak_autonomous(session, "Connecting you to a team member. Please stay on the line.", allow_modes=("handoff_pending",))
+                    await self._speak_autonomous(
+                        session,
+                        "Connecting you to a team member. Please stay on the line.",
+                        allow_modes=("handoff_pending",),
+                        wait=False,
+                    )
                 elif len(session.inband_digits) >= 6:
                     await self._verify_voice_code(session, session.inband_digits[:6])
                 session.inband_digits = ""
@@ -827,6 +885,7 @@ class VoiceService:
         text: str,
         *,
         allow_modes: tuple[str, ...] = ("autonomous",),
+        wait: bool = True,
     ) -> None:
         async def _stream() -> None:
             if session.external_ws is None:
@@ -834,14 +893,21 @@ class VoiceService:
             async for chunk in self.speech.synthesize_pcm16k_chunks(text):
                 if session.mode not in allow_modes or session.external_ws is None:
                     return
-                await session.external_ws.send_bytes(chunk)
-                await asyncio.sleep(0.01)
+                with suppress(Exception):
+                    await session.external_ws.send_bytes(chunk)
+                await asyncio.sleep(0.015)
 
         if session.tts_task and not session.tts_task.done():
             session.tts_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await session.tts_task
+            if self.speech.is_configured and session.external_ws is not None:
+                with suppress(Exception):
+                    await session.external_ws.send_text(json.dumps({"action": "clear"}))
         session.tts_task = asyncio.create_task(_stream())
-        with suppress(asyncio.CancelledError, Exception):
-            await session.tts_task
+        if wait:
+            with suppress(asyncio.CancelledError, Exception):
+                await session.tts_task
 
     @staticmethod
     def _save_unlinked_call(session: VoiceCallSession, call_data: dict[str, Any]) -> None:
@@ -1019,45 +1085,58 @@ class VoiceService:
                 if p.strip()
             ]
             subprotocol = requested_protos[0] if requested_protos else None
-            ws_headers_present = bool(auth_header)
+            signature_secret = settings.vonage_webhook_signature_secret
+            waits_for_metadata = bool(signature_secret and not auth_header)
 
             try:
-                if ws_headers_present and settings.vonage_webhook_signature_secret:
-                    verify_vonage_signature(auth_header, b"", settings.vonage_webhook_signature_secret)
-                call_id, leg_role, token_leg_uuid = consume_media_token(
+                if waits_for_metadata:
+                    await websocket.accept(subprotocol=subprotocol)
+                    initial = await asyncio.wait_for(websocket.receive(), timeout=5)
+                    if initial["type"] == "websocket.disconnect":
+                        return
+                    metadata = json.loads(initial.get("text") or "null")
+                    if not isinstance(metadata, dict) or metadata.get("event") != "websocket:connected":
+                        raise Problem(401, "media_metadata", "Missing Vonage connection metadata.")
+                    auth_header = metadata.get("Authorization") or metadata.get("authorization")
+                    expected_leg_uuid = metadata.get("x-arbio-leg-uuid")
+                if signature_secret:
+                    verify_vonage_signature(
+                        auth_header if isinstance(auth_header, str) else None, b"", signature_secret
+                    )
+                call_id, leg_role, _ = consume_media_token(
                     media_token,
-                    expected_leg_uuid=expected_leg_uuid if ws_headers_present else None,
+                    expected_leg_uuid=expected_leg_uuid,
                 )
-            except Exception:
+            except (Problem, ValueError, TimeoutError) as error:
+                log.warning("Vonage media rejected (%s)", getattr(error, "code", type(error).__name__))
                 await websocket.close(code=4401)
                 return
 
             session = self.sessions.get(call_id)
             if session is None:
+                log.warning("Vonage media rejected (missing_call_session)")
                 await websocket.close(code=4404)
                 return
 
-            await websocket.accept(subprotocol=subprotocol)
-            if leg_role == "external":
-                session.external_ws = websocket
-                if (
-                    session.mode in ("voice_verify", "voice_consent")
-                    or (session.mode in ("autonomous", "staff_assist") and session.caller_consented)
-                ):
-                    self._start_stt(session, "caller")
-            else:
-                session.staff_ws = websocket
-                await self._cutover_to_staff(session)
-
-            ws_meta_verified = ws_headers_present or not settings.vonage_webhook_signature_secret
+            if not waits_for_metadata:
+                await websocket.accept(subprotocol=subprotocol)
             try:
+                if leg_role == "external":
+                    session.external_ws = websocket
+                    if (
+                        session.mode in ("voice_verify", "voice_consent")
+                        or (session.mode in ("autonomous", "staff_assist") and session.caller_consented)
+                    ):
+                        self._start_stt(session, "caller")
+                else:
+                    session.staff_ws = websocket
+                    await self._cutover_to_staff(session)
+
                 while True:
                     msg = await websocket.receive()
                     if msg["type"] == "websocket.disconnect":
                         break
                     if "bytes" in msg and msg["bytes"]:
-                        if not ws_meta_verified:
-                            continue
                         frame = msg["bytes"]
                         if len(frame) > MAX_AUDIO_FRAME_BYTES:
                             continue
@@ -1069,8 +1148,14 @@ class VoiceService:
                         if session.mode in ("voice_verify", "voice_consent") and leg_role == "external":
                             for key in session.dtmf_decoder.feed(frame):
                                 await self._handle_inband_key(session, key)
-                        if session.mode in ("voice_verify", "voice_consent", "autonomous", "staff_assist"):
+                        if (
+                            session.mode in ("voice_verify", "voice_consent")
+                            or (session.mode in ("autonomous", "staff_assist") and session.caller_consented)
+                        ):
                             speaker = "caller" if leg_role == "external" else "staff"
+                            stt_task = session.stt_tasks.get(speaker)
+                            if stt_task is None or stt_task.done():
+                                self._start_stt(session, speaker)
                             q = session.stt_queues.get(speaker)
                             if q is not None:
                                 with suppress(asyncio.QueueFull):
@@ -1080,25 +1165,7 @@ class VoiceService:
                             meta = json.loads(msg["text"])
                         except json.JSONDecodeError:
                             meta = {}
-                        if meta.get("event") == "websocket:connected" or (
-                            not ws_meta_verified and ("content-type" in meta or "Authorization" in meta or "authorization" in meta)
-                        ):
-                            frame_auth = meta.get("Authorization") or meta.get("authorization")
-                            frame_leg = meta.get("x-arbio-leg-uuid")
-                            try:
-                                if settings.vonage_webhook_signature_secret:
-                                    verify_vonage_signature(
-                                        frame_auth, b"", settings.vonage_webhook_signature_secret
-                                    )
-                                if frame_leg and token_leg_uuid and str(frame_leg) != token_leg_uuid:
-                                    raise Problem(401, "media_leg_mismatch", "Media leg mismatch.")
-                                ws_meta_verified = True
-                                log.info("WS verified call=%s role=%s mode=%s", call_id, leg_role, session.mode)
-                            except Exception as exc:
-                                log.warning("WS auth failed call=%s err=%s", call_id, exc)
-                                await websocket.close(code=4401)
-                                return
-                        elif meta.get("event") == "transcript" and meta.get("text"):
+                        if isinstance(meta, dict) and meta.get("event") == "transcript" and meta.get("text"):
                             speaker = "caller" if leg_role == "external" else "staff"
                             await self.handle_transcript(
                                 session, speaker, str(meta["text"]), bool(meta.get("isFinal", True))

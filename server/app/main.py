@@ -1237,12 +1237,21 @@ def search_case_evidence(case_id: str, body: EvidenceQuery):
         return fallback(item)
     if not entries:
         return fallback(item)
+    from datetime import UTC, datetime as dt_cls
+
     with transaction(write=True) as db:
         _, item = case_record(db, case_id, caller)
-        results = [dict(
-            evidenceId=f"knowledge-{source_id}", sourceType="knowledge", sourceRecordId=source_id,
-            scope="resource", scopeId=scope_id, effectiveAt=at.isoformat(), excerpt=excerpt, visibility="staff",
-        ) for source_id, scope_id, at, excerpt in entries]
+        results = []
+        for source_id, scope_id, at, excerpt in entries:
+            aware_at = (
+                at.replace(tzinfo=UTC) if isinstance(at, dt_cls) and at.tzinfo is None
+                else at.astimezone(UTC) if isinstance(at, dt_cls)
+                else dt_cls.fromisoformat(str(at).replace("Z", "+00:00")).replace(tzinfo=UTC)
+            )
+            results.append(dict(
+                evidenceId=f"knowledge-{source_id}", sourceType="knowledge", sourceRecordId=source_id,
+                scope="resource", scopeId=scope_id, effectiveAt=aware_at.isoformat(), excerpt=excerpt, visibility="staff",
+            ))
         present = {record["evidenceId"] for record in item["evidence"]}
         added = [record for record in results if record["evidenceId"] not in present]
         if added:

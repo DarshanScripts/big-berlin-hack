@@ -67,7 +67,10 @@ class GradiumSpeechAdapter:
                 utterance = " ".join(words).strip()
                 words.clear()
             if utterance:
-                await on_segment(utterance, True)
+                try:
+                    await on_segment(utterance, True)
+                except Exception as exc:
+                    log.exception("STT final callback error: %s", exc)
 
         async def schedule_flush(delay: float) -> None:
             try:

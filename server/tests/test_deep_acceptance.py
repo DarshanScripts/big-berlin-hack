@@ -463,7 +463,7 @@ def test_clickhouse_outage_fallback_and_sqlite_vector_mirror(deep_env, monkeypat
                     import_pack.REVISION,
                     "kne-mirror-test",
                     "unt-467bd4d4d64f",
-                    datetime.now(UTC).isoformat(),
+                    "2026-11-13T16:22:00",
                     "gemini-embedding-2",
                     4,
                     "Local mirror confirms FRITZ!Box 5590 Fiber router.",
@@ -475,6 +475,16 @@ def test_clickhouse_outage_fallback_and_sqlite_vector_mirror(deep_env, monkeypat
         assert len(hits) == 1
         assert hits[0][0] == "kne-mirror-test"
         assert isinstance(hits[0][2], datetime)
+        assert hits[0][2].tzinfo is not None
+
+        ev_mirror = voice_client.post(
+            f"/api/internal/voice/cases/{case_id}/evidence",
+            headers=vhdr,
+            json={"orgId": ORG, "query": "Which router is installed?"},
+        )
+        assert ev_mirror.status_code == 200
+        assert ev_mirror.json()["source"] == "clickhouse"
+        assert staff.get(f"/api/ops/cases/{case_id}").status_code == 200
 
 
 def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env):

@@ -45,6 +45,13 @@ def _unit_vector(values: list[float]) -> tuple[list[float], float]:
     return [v / norm for v in values], norm
 
 
+def _ensure_utc(value) -> datetime:
+    if isinstance(value, datetime):
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+    parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+
 def embedding(text: str) -> list[float]:
     model = settings.gemini_embedding_model.removeprefix("models/")
     if not re.fullmatch(r"[a-zA-Z0-9_.-]+", model):
@@ -127,7 +134,7 @@ def _load_sqlite_vectors() -> list[dict]:
         unit_vec, norm = _unit_vector(vec)
         if norm <= 0.0:
             continue
-        at = datetime.fromisoformat(row["effective_at"].replace("Z", "+00:00"))
+        at = _ensure_utc(row["effective_at"])
         loaded.append({
             "org": str(row["org"]),
             "revision": str(row["revision"]),
@@ -189,11 +196,7 @@ def _refresh_from_clickhouse() -> int:
                     unit_vec, norm = _unit_vector(vec)
                     if norm <= 0.0:
                         continue
-                    at = (
-                        effective_at
-                        if isinstance(effective_at, datetime)
-                        else datetime.fromisoformat(str(effective_at).replace("Z", "+00:00"))
-                    )
+                    at = _ensure_utc(effective_at)
                     loaded.append({
                         "org": str(org),
                         "revision": str(revision),
@@ -345,7 +348,7 @@ def search(org, revision, scope_ids, query):
                 ]
 
     client = _pooled_client()
-    return client.query(
+    raw_rows = client.query(
         """SELECT source_id, scope_id, effective_at, excerpt
            FROM arbio_knowledge_chunks FINAL
            WHERE org={org:String} AND revision={revision:String} AND scope_id IN {scopes:Array(String)}
@@ -360,3 +363,4 @@ def search(org, revision, scope_ids, query):
             vector=vector,
         ),
     ).result_rows
+    return [(sid, sc, _ensure_utc(at), exc) for sid, sc, at, exc in raw_rows]

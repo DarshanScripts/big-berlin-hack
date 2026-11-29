@@ -151,7 +151,8 @@ def test_layer1_client_call_ticket_eta_outreach_and_timeline(layer_env, monkeypa
                 time.sleep(0.05)
             assert case_id is not None
 
-        assert snap is not None
+        assert case_id is not None
+        snap = staff.get(f"/api/ops/cases/{case_id}").json()
         assert len(snap["messages"]) >= 2
 
         eta = (now() + timedelta(hours=3)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
