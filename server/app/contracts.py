@@ -225,6 +225,7 @@ class WorkChange(Payload):
     ownerTeam: Key
     dueAt: AwareDatetime
     evidenceIds: list[Key]
+    detail: Text | None = None
 
 
 class UpdateWork(Versioned):

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { proposedStaffAction } from './contracts'
 
 export const clusters = [
 	{ id: 'arrivals', label: 'Arrivals & access', shape: '▲' },
@@ -82,6 +83,12 @@ export const agentChatResponseSchema = z.object({
 		document: citationDocumentSchema.nullish(),
 	})),
 	suggestedNextStep: z.string().nullish(),
+	ticketDraft: z.object({
+		caseId: z.string(),
+		caseLabel: z.string(),
+		caseVersion: z.number().int(),
+		proposal: proposedStaffAction,
+	}).nullish(),
 	source: z.enum(['rag_llm', 'rag_derived']),
 })
 

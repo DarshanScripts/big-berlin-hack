@@ -578,7 +578,10 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                 if data.dueAt.utcoffset() is None:
                     raise Problem(422, "due_at_invalid", "Supply a due time with a timezone.")
                 prev_status = work["status"]
-                work.update(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
+                changes = dict(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
+                if "detail" in data.model_fields_set:
+                    changes["detail"] = data.detail
+                work.update(changes)
                 if item["status"] != "closed":
                     item["status"] = "waiting" if data.status == "waiting" else "open"
                 if prev_status != "done" and data.status == "done":
@@ -599,7 +602,7 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                         changed = False
                         for swork in ssnap.get("workItems", []):
                             if swork["workId"] == work["workId"]:
-                                swork.update(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
+                                swork.update(changes)
                                 record_work_change(db, ssnap, swork, "updated", user["id"])
                                 changed = True
                         if changed:
@@ -1140,11 +1143,19 @@ class AgentCitation(c.Payload):
     document: CitationDocument | None = None
 
 
+class ChatTicketDraft(c.Payload):
+    caseId: str
+    caseLabel: str
+    caseVersion: int
+    proposal: c.ProposedStaffAction
+
+
 class AgentChatResponse(c.Payload):
     reply: str
     citations: list[AgentCitation]
     suggestedNextStep: str | None = None
     source: Literal["rag_llm", "rag_derived"]
+    ticketDraft: ChatTicketDraft | None = None
 
 
 class StuckJobItem(c.Payload):
@@ -1296,6 +1307,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
     reservation_ids: list[str] = []
     work_items: list[dict] = []
     context_records: list[dict] = []
+    ticket_cases: dict[str, dict] = {}
 
     with transaction() as db:
         if body.scopeType == "case" and body.scopeId:
@@ -1312,6 +1324,8 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 unit_id=row["unit"],
                 snapshot=snap,
             )
+            unit_name = case_ctx.get("unitName") or row["unit"]
+            ticket_cases[row["id"]] = {"label": f"{scope_title} · {unit_name}", "snapshot": snap}
             res_summary_parts = [
                 f"Guest: {case_ctx['guestName']}" if case_ctx.get("guestName") else None,
                 f"Reservation: {row['reservation']}",
@@ -1383,6 +1397,21 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 scope_title = sdata["title"]
                 unit_ids = sdata.get("unitIds", [])
                 reservation_ids = sdata.get("reservations", [])
+        if body.scopeType == "global" or (body.scopeType == "situation" and (unit_ids or reservation_ids)):
+            rows = db.execute(
+                """SELECT c.id, c.snapshot, c.unit, json_extract(u.data, '$.name') AS unit_name
+                   FROM cases c LEFT JOIN source_records u ON u.org=c.org AND u.kind='units' AND u.id=c.unit
+                   WHERE c.org=? AND json_extract(c.snapshot, '$.ownerTeam')=?
+                     AND (? OR c.unit IN (SELECT value FROM json_each(?))
+                            OR c.reservation IN (SELECT value FROM json_each(?)))
+                   ORDER BY json_extract(c.snapshot, '$.updatedAt') DESC, c.id
+                   LIMIT 40""",
+                (user["org"], user["team"], body.scopeType == "global", json.dumps(unit_ids), json.dumps(reservation_ids)),
+            ).fetchall()
+            for row in rows:
+                snapshot = json.loads(row["snapshot"])
+                title = derive_case_title(snapshot.get("workItems", []), snapshot.get("messages", []))
+                ticket_cases[row["id"]] = {"label": f"{title} · {row['unit_name'] or row['unit']}", "snapshot": snapshot}
         if unit_ids:
             high_rows = db.execute(
                 """SELECT id, kind, data FROM source_records
@@ -1549,6 +1578,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
         context_records=context_records,
         knowledge_hits=knowledge_hits,
         work_items=work_items,
+        ticket_cases=ticket_cases,
         history=[h.model_dump() for h in body.history],
     )
     if attachments:

@@ -69,3 +69,38 @@ test('map voice panel streams both speakers and gates post-call actions', async 
 		await request.post('/api/internal/voice/fixture/reset')
 	}
 })
+
+test('a ticket draft from staff chat waits for approval', async ({ page, request }) => {
+	const casePath = '/api/ops/cases/case-s01'
+	try {
+		const before = await (await request.get(casePath)).json()
+		await page.route('**/api/ops/agent/chat', route => route.fulfill({
+			json: {
+				reply: 'Review the ticket draft to approve it.',
+				source: 'rag_llm',
+				citations: [],
+				ticketDraft: {
+					caseId: before.caseId, caseVersion: before.version, caseLabel: 'Heating repair · North Studio',
+					proposal: {
+						proposalId: 'wifi-check', title: 'Create Wi-Fi check', actionType: 'create_work',
+						priority: 'medium', rationale: 'Requested by staff.',
+						data: { kind: 'Wi-Fi check', scope: 'unit', ownerTeam: 'Guest Communication', dueAt: '2027-01-01T12:00:00Z', blocking: false },
+					},
+				},
+			},
+		}))
+		await page.goto('/map')
+		const voice = page.getByRole('region', { name: 'Voice agent' })
+		await expect(voice.getByText('Tickets (1)')).toBeVisible()
+		await voice.getByRole('textbox', { name: 'Ask staff copilot' }).fill('Create a Wi-Fi check ticket.')
+		await voice.getByRole('button', { name: 'Send to staff copilot' }).click()
+		const approval = voice.getByRole('region', { name: 'Ticket approval' })
+		await expect(approval.getByText('Heating repair · North Studio')).toBeVisible()
+		expect((await (await request.get(casePath)).json()).workItems).toEqual(before.workItems)
+		await approval.getByRole('button', { name: 'Yes · Approve' }).click()
+		await expect(approval.getByText('Approved · Executed')).toBeVisible()
+		expect((await (await request.get(casePath)).json()).workItems).toContainEqual(expect.objectContaining({ kind: 'Wi-Fi check' }))
+	} finally {
+		await request.post('/api/internal/voice/fixture/reset')
+	}
+})

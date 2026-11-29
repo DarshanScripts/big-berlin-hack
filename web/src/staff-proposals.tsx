@@ -1,8 +1,8 @@
 import { EvidenceCitationSource } from './citation-source'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ApiError, opsApi } from './api'
 import type { CaseProposalsResponse, OpsCase, ProposedActionType, ProposedStaffAction, StaffAction } from './contracts'
-import { errorText, useRequestKey } from './hooks'
+import { errorText, formatTime, useRequestKey } from './hooks'
 
 const actionBadgeLabel: Record<ProposedActionType, string> = {
 	create_work: 'New ticket',
@@ -54,8 +54,9 @@ function buildActionPayload(proposal: ProposedStaffAction, draft: Record<string,
 			const ownerTeam = str(draft, 'ownerTeam').trim()
 			const dueAt = str(draft, 'dueAt') || new Date(Date.now() + 2 * 3600_000).toISOString()
 			const evidenceIds = Array.isArray(draft.evidenceIds) ? draft.evidenceIds.map(String) : []
+			const detail = 'detail' in draft ? str(draft, 'detail').trim() || null : undefined
 			if (!workId || !ownerTeam) return undefined
-			return { type: 'update_work', data: { workId, status, ownerTeam, dueAt, evidenceIds } }
+			return { type: 'update_work', data: { workId, status, ownerTeam, dueAt, evidenceIds, detail } }
 		}
 		case 'delete_work': {
 			const workId = str(draft, 'workId').trim()
@@ -94,18 +95,23 @@ function buildActionPayload(proposal: ProposedStaffAction, draft: Record<string,
 }
 
 function previewSummary(proposal: ProposedStaffAction, data: Record<string, unknown>) {
+	const dueAt = str(data, 'dueAt')
+	const due = Number.isFinite(Date.parse(dueAt)) ? 'Due ' + formatTime(dueAt) : ''
 	switch (proposal.actionType) {
 		case 'create_work':
 			return [
 				str(data, 'kind'),
 				str(data, 'ownerTeam'),
 				'Scope: ' + str(data, 'scope', 'unit'),
+				due,
 				str(data, 'detail'),
 			].filter(Boolean).join(' · ')
 		case 'update_work':
 			return [
 				'Set status: ' + str(data, 'status', 'waiting').toUpperCase(),
 				str(data, 'ownerTeam'),
+				due,
+				'detail' in data ? str(data, 'detail') || 'Clear details' : '',
 			].filter(Boolean).join(' · ')
 		case 'delete_work': return str(data, 'reason')
 		case 'send_update':
@@ -129,8 +135,9 @@ export function AiActionProposals({
 	highlighted,
 	onProposalsUpdated,
 	onExecuted,
+	ticketDraft,
 }: {
-	item: OpsCase
+	item: Pick<OpsCase, 'caseId' | 'version'> & Partial<Pick<OpsCase, 'evidence'>>
 	callMode?: string
 	callState?: string | null
 	finalTranscriptCount: number
@@ -139,7 +146,9 @@ export function AiActionProposals({
 	highlighted?: boolean
 	onProposalsUpdated?: (count: number) => void
 	onExecuted?: (actionType: ProposedActionType, title: string) => void
+	ticketDraft?: { label: string; proposal: ProposedStaffAction }
 }) {
+	const headingId = useId()
 	const [response, setResponse] = useState<CaseProposalsResponse>()
 	const [loading, setLoading] = useState(false)
 	const [instruction, setInstruction] = useState('')
@@ -153,6 +162,7 @@ export function AiActionProposals({
 	const [approvedIds, setApprovedIds] = useState<Record<string, string>>({})
 	const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({})
 	const [cardErrors, setCardErrors] = useState<Record<string, string>>({})
+	const [stale, setStale] = useState(false)
 	const lastGeneratedRef = useRef<string>('')
 	const hasLoadedOnce = useRef(false)
 	const onUpdatedRef = useRef(onProposalsUpdated)
@@ -181,10 +191,11 @@ export function AiActionProposals({
 	}, [item.caseId])
 
 	useEffect(() => {
+		if (ticketDraft) return
 		const delay = hasLoadedOnce.current ? 750 : 0
 		const timer = setTimeout(() => { void fetchProposals(false, requestedInstruction) }, delay)
 		return () => clearTimeout(timer)
-	}, [fetchProposals, finalTranscriptCount, callMode, callState, requestedInstruction])
+	}, [fetchProposals, finalTranscriptCount, callMode, callState, requestedInstruction, ticketDraft])
 
 	function currentDraft(proposal: ProposedStaffAction) {
 		return drafts[proposal.proposalId] ?? proposal.data
@@ -198,7 +209,7 @@ export function AiActionProposals({
 	}
 
 	async function approve(proposal: ProposedStaffAction) {
-		if (busyId) return
+		if (busyId || stale) return
 		const draft = currentDraft(proposal)
 		const action = buildActionPayload(proposal, draft)
 		if (!action) {
@@ -223,9 +234,11 @@ export function AiActionProposals({
 			let message = errorText(cause)
 			if (cause instanceof ApiError && cause.status === 409) {
 				approvalKey.reset()
+				if (ticketDraft) setStale(true)
 				try {
 					await refresh()
-					message = 'Case refreshed. Review the current ticket before approving again.'
+					message = ticketDraft ? 'Case changed. Ask the copilot for a fresh draft.'
+						: 'Case refreshed. Review the current ticket before approving again.'
 				} catch { message = 'The case changed. Refresh the workspace before approving again.' }
 			}
 			setCardErrors(prev => ({ ...prev, [proposal.proposalId]: message }))
@@ -234,31 +247,32 @@ export function AiActionProposals({
 		}
 	}
 
-	const allProposals = response?.proposals ?? []
+	const allProposals = ticketDraft ? [ticketDraft.proposal] : response?.proposals ?? []
 	const visibleProposals = allProposals.filter(p => !dismissedIds[p.proposalId])
 	const dismissedCount = allProposals.length - visibleProposals.length
 	const contacts = response?.verifiedContacts ?? []
 
 	return <section
 		className={'card compact-card proposals-card' + (highlighted ? ' live-updated' : '')}
-		id="ai-actions"
-		aria-labelledby="ai-actions-title"
+		id={ticketDraft ? undefined : 'ai-actions'}
+		aria-labelledby={headingId}
 	>
 		<div className="card-head">
 			<div className="card-head-left">
-				<h2 id="ai-actions-title">AI suggested actions</h2>
+				<h2 id={headingId}>{ticketDraft ? 'Ticket approval' : 'AI suggested actions'}</h2>
 				<span className="badge proposal-guard-badge">Requires staff approval</span>
 				{highlighted && <span className="updated-pill"><span className="live-dot" />Updated</span>}
 			</div>
-			<button
+			{!ticketDraft && <button
 				type="button"
 				className="secondary compact-btn"
 				disabled={loading}
 				onClick={() => void fetchProposals(true, requestedInstruction)}
 			>
 				{loading ? 'Analyzing…' : 'Refresh options'}
-			</button>
+			</button>}
 		</div>
+		{ticketDraft && <p className="proposal-preview">{ticketDraft.label}</p>}
 
 		{allowInstructions && <form className="voice-action-request" onSubmit={event => {
 			event.preventDefault()
@@ -366,6 +380,9 @@ export function AiActionProposals({
 						{proposal.actionType === 'delete_work' && <label>Reason for deleting
 							<textarea rows={2} value={str(draft, 'reason')} onChange={event => patchDraft(proposal, { reason: event.target.value })} />
 						</label>}
+						{ticketDraft && proposal.actionType === 'update_work' && <label>Details
+							<textarea rows={2} value={str(draft, 'detail')} onChange={e => patchDraft(proposal, { detail: e.target.value })} />
+						</label>}
 
 						{proposal.actionType === 'send_update' && <>
 							<label>Channel
@@ -437,7 +454,7 @@ export function AiActionProposals({
 						<button
 							type="button"
 							className="compact-btn"
-							disabled={Boolean(busyId)}
+							disabled={Boolean(busyId) || stale}
 							onClick={() => void approve(proposal)}
 						>
 							{isBusy ? 'Running…' : proposal.actionType === 'delete_work' ? 'Approve deletion' : isEditing ? 'Save & Approve' : 'Yes · Approve'}

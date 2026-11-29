@@ -168,7 +168,7 @@ function BottomOrbDock({
 	const maxSideFit = dockWidth > 0 ? Math.max(118, dockWidth - 188) : GRAIN_ORB_FALLBACK_SIZE
 	const targetWidth = dockWidth > 0 ? Math.round(dockWidth * 0.6) : GRAIN_ORB_FALLBACK_SIZE
 	const fullOrbSize = Math.round(Math.min(targetWidth, maxSideFit, 232))
-	const orbSize = Math.round(0.9 * (narrow ? 96 : compact ? Math.min(fullOrbSize, 136) : fullOrbSize))
+	const orbSize = Math.round(0.72 * (narrow ? 96 : compact ? Math.min(fullOrbSize, 136) : fullOrbSize))
 	const canEnd = Boolean(voiceListening || voiceSpeaking || busy || (activeCall && call?.mode === 'staff_assist'))
 
 	return <div ref={dockRef} className={`voice-dock${humanToHuman ? ' is-pill' : compact ? ' is-compact' : ''}`}>
@@ -476,6 +476,7 @@ function VoiceMessage() {
 		...evidenceCitation(suggestion.caseId, id, item?.evidence),
 	}))
 	const sources = entry.answer?.citations ?? evidence
+	const ticket = entry.answer?.ticketDraft
 	const isRight = entry.speaker === 'Staff' || entry.speaker === 'You'
 	return <MessagePrimitive.Root className={`voice-bubble-slot${isRight ? ' is-right' : ''}`}>
 		<motion.div
@@ -493,6 +494,12 @@ function VoiceMessage() {
 			{entry.attachments?.length ? <ul className="voice-files">{entry.attachments.map((name, index) => <li key={index}><AttachmentLabel name={name} /></li>)}</ul> : null}
 			{(entry.suggestion?.nextAction || entry.answer?.suggestedNextStep) && <p className="voice-next-step">{entry.suggestion?.nextAction || entry.answer?.suggestedNextStep}</p>}
 			{sources?.length ? <CitationTrail citations={sources} /> : null}
+			{ticket && <AiActionProposals
+				item={{ caseId: ticket.caseId, version: ticket.caseVersion }}
+				finalTranscriptCount={0}
+				refresh={() => opsApi.get(ticket.caseId)}
+				ticketDraft={{ label: ticket.caseLabel, proposal: ticket.proposal }}
+			/>}
 		</motion.div>
 	</MessagePrimitive.Root>
 }

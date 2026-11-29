@@ -444,6 +444,7 @@ export function createFixtureApi() {
 					work.status = payload.status
 					if ('ownerTeam' in payload && typeof payload.ownerTeam === 'string') work.ownerTeam = payload.ownerTeam
 					if ('dueAt' in payload && typeof payload.dueAt === 'string') work.dueAt = payload.dueAt
+					if ('detail' in payload && (typeof payload.detail === 'string' || payload.detail === null)) work.detail = payload.detail ?? undefined
 				}
 				break
 			}

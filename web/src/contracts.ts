@@ -121,7 +121,7 @@ export type StaffAction =
 	| { type: 'send_update'; data: { channel: 'web' | 'email'; text: string } }
 	| { type: 'contact_party'; data: { contactId: string; channel: 'phone' | 'email'; purpose: string; message: string } }
 	| { type: 'record_observation'; data: { kind: string; sourceRef: string; summary: string } }
-	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[] } }
+	| { type: 'update_work'; data: { workId: string; status: z.infer<typeof workStatus>; ownerTeam: string; dueAt: string; evidenceIds: string[]; detail?: string | null } }
 	| { type: 'delete_work'; data: { workId: string; reason: string } }
 	| { type: 'request_lookup'; data: { callId: string; question: string } }
 	| { type: 'create_work'; data: { kind: string; detail?: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
