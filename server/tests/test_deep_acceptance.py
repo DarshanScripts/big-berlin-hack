@@ -495,29 +495,21 @@ def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env)
             headers={"Authorization": f"Bearer {future_iat_tok}", "Content-Type": "application/json"},
         )
         assert ans.status_code == 200
-        assert "speech" in ans.json()[1]["type"]
         leg_token = ans.json()[1]["eventUrl"][0].split("/webhooks/vonage/input/")[1].split("?")[0]
+
+        empty_dtmf = json.dumps({"uuid": None, "dtmf": {"digits": "", "timed_out": True}}).encode()
+        r_code = hook.post(
+            f"/webhooks/vonage/input/{leg_token}?step=code",
+            content=empty_dtmf,
+            headers={"Authorization": _sign_vonage(empty_dtmf)},
+        )
+        assert r_code.status_code == 200
+        assert "speak your six digit code" in r_code.json()[0]["text"]
+        ep = next(a for a in r_code.json() if a["action"] == "connect")["endpoint"][0]
+        media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
 
         word_map = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine"}
         spoken = " ".join(word_map[ch] for ch in pcode)
-        code_body = json.dumps({"uuid": None, "dtmf": {"digits": "", "timed_out": True}, "speech": {"results": [{"text": spoken}]}}).encode()
-        r_code = hook.post(
-            f"/webhooks/vonage/input/{leg_token}?step=code",
-            content=code_body,
-            headers={"Authorization": _sign_vonage(code_body)},
-        )
-        assert r_code.status_code == 200
-        assert "Reservation verified" in r_code.json()[0]["text"]
-
-        con_body = json.dumps({"uuid": None, "dtmf": {"digits": ""}, "speech": {"results": [{"text": "yes"}]}}).encode()
-        r_con = hook.post(
-            f"/webhooks/vonage/input/{leg_token}?step=consent",
-            content=con_body,
-            headers={"Authorization": _sign_vonage(con_body)},
-        )
-        assert r_con.status_code == 200
-        ep = next(a for a in r_con.json() if a["action"] == "connect")["endpoint"][0]
-        media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
 
         with hook.websocket_connect(
             f"/webhooks/vonage/media/{media_tok}",
@@ -528,6 +520,10 @@ def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env)
                 "content-type": "audio/l16;rate=16000",
                 **ep["headers"],
             }))
+            ws.send_text(json.dumps({"event": "transcript", "text": spoken, "isFinal": True}))
+            assert len(ws.receive_bytes()) > 0
+            ws.send_text(json.dumps({"event": "transcript", "text": "yes", "isFinal": True}))
+            assert len(ws.receive_bytes()) > 0
             ws.send_text(json.dumps({
                 "event": "transcript",
                 "text": "The boiler shows F.28 and radiators are cold.",

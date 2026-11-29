@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 from contextlib import suppress
@@ -65,6 +66,8 @@ class VoiceCallSession:
     buffer_cleared_count: int = 0
 
 
+log = logging.getLogger(__name__)
+
 SPOKEN_DIGITS = {
     "zero": "0", "oh": "0", "o": "0",
     "one": "1", "won": "1",
@@ -77,6 +80,16 @@ SPOKEN_DIGITS = {
     "eight": "8", "ate": "8",
     "nine": "9",
 }
+
+
+def _spoken_to_digits(text: str) -> str:
+    digits: list[str] = []
+    for token in re.findall(r"[a-z0-9]+", text.lower()):
+        if token.isdigit():
+            digits.append(token)
+        elif token in SPOKEN_DIGITS:
+            digits.append(SPOKEN_DIGITS[token])
+    return "".join(digits)
 
 
 def _extract_input_digits(payload: dict[str, Any], *, allow_yes_no: bool = False) -> str:
@@ -605,8 +618,76 @@ class VoiceService:
         text: str,
         is_final: bool,
     ) -> None:
-        if session.mode in ("staff_only", "ended") or not session.caller_consented:
+        if session.mode in ("staff_only", "ended"):
             return
+
+        if session.mode == "voice_verify" and speaker == "caller":
+            if not is_final:
+                return
+            lower = text.lower()
+            if any(w in lower.split() for w in ("zero", "person", "human", "agent", "operator")):
+                self._pause_session_assist(session.call_id)
+                async with self._client() as client:
+                    await self._request_handoff(client, session, "unverified_caller", [])
+                await self._speak_autonomous(session, "Connecting you to a team member. Please stay on the line.", allow_modes=("handoff_pending",))
+                return
+            digits = _spoken_to_digits(text)
+            code = digits[:6] if len(digits) >= 6 else ""
+            if code:
+                async with self._client() as client:
+                    res = await client.post("/api/internal/voice/phone-code/consume", json={"code": code})
+                if res.status_code == 200:
+                    ctx = res.json()
+                    session.org_id = ctx["orgId"]
+                    session.reservation_id = ctx["reservationId"]
+                    session.case_id = ctx.get("caseId")
+                    session.mode = "voice_consent"
+                    log.info("Voice code verified for call=%s reservation=%s", session.call_id, session.reservation_id)
+                    await self._speak_autonomous(
+                        session,
+                        "Reservation verified. Say yes to consent to AI transcription and live assistance, or say no to speak directly to a person.",
+                        allow_modes=("voice_consent",),
+                    )
+                    return
+            await self._speak_autonomous(
+                session,
+                "I did not recognize that six digit code. Please say the six digits slowly, or say zero for a team member.",
+                allow_modes=("voice_verify",),
+            )
+            return
+
+        if session.mode == "voice_consent" and speaker == "caller":
+            if not is_final:
+                return
+            words = set(re.findall(r"[a-z0-9]+", text.lower()))
+            if words & {"yes", "yeah", "yep", "sure", "ok", "okay", "agree", "consent", "one", "1"}:
+                session.caller_consented = True
+                session.mode = "autonomous"
+                log.info("Voice consent granted for call=%s", session.call_id)
+                await self._speak_autonomous(session, "Thank you. You are connected to Arbio support. How can I help you today?")
+                return
+            if words & {"no", "nope", "decline", "two", "2", "person", "human"}:
+                session.caller_consented = False
+                self._pause_session_assist(session.call_id)
+                async with self._client() as client:
+                    await self._request_handoff(client, session, "declined_transcription", [])
+                await self._speak_autonomous(
+                    session,
+                    "Transcription is disabled. Connecting you directly to a team member.",
+                    allow_modes=("handoff_pending",),
+                )
+                return
+            await self._speak_autonomous(
+                session,
+                "Please say yes to consent to AI assistance, or say no to connect directly to a person.",
+                allow_modes=("voice_consent",),
+            )
+            return
+
+        if not session.caller_consented:
+            return
+        if is_final:
+            log.info("Final transcript call=%s mode=%s speaker=%s len=%d", session.call_id, session.mode, speaker, len(text))
         session.sequence += 1
         redacted = redact_text(text)
         seg_id = f"seg-{new_id()[:12]}"
@@ -695,14 +776,21 @@ class VoiceService:
                     if reply_text and session.external_ws is not None and session.mode == "autonomous":
                         await self._speak_autonomous(session, reply_text)
 
-    async def _speak_autonomous(self, session: VoiceCallSession, text: str) -> None:
+    async def _speak_autonomous(
+        self,
+        session: VoiceCallSession,
+        text: str,
+        *,
+        allow_modes: tuple[str, ...] = ("autonomous",),
+    ) -> None:
         async def _stream() -> None:
-            assert session.external_ws is not None
+            if session.external_ws is None:
+                return
             async for chunk in self.speech.synthesize_pcm16k_chunks(text):
-                if session.mode != "autonomous":
+                if session.mode not in allow_modes or session.external_ws is None:
                     return
                 await session.external_ws.send_bytes(chunk)
-                await asyncio.sleep(0)
+                await asyncio.sleep(0.01)
 
         if session.tts_task and not session.tts_task.done():
             session.tts_task.cancel()
@@ -829,8 +917,16 @@ class VoiceService:
                             ncco_collect_consent(settings.public_webhook_base_url, leg_token)
                         )
 
-                async with self._client() as client:
-                    await self._request_handoff(client, session, "unverified_caller", [])
+                if digits == "0":
+                    async with self._client() as client:
+                        await self._request_handoff(client, session, "unverified_caller", [])
+                    announcement = "Connecting you to a team member. Please stay on the line."
+                else:
+                    session.mode = "voice_verify"
+                    announcement = (
+                        "I did not receive keypad digits. Please clearly speak your six digit code now, "
+                        "or say zero to speak with a team member."
+                    )
                 media_tok = issue_media_token(call_id=call_id, leg_role="external", leg_uuid=eff_uuid)
                 return JSONResponse(
                     ncco_connect_websocket(
@@ -840,7 +936,7 @@ class VoiceService:
                         call_id=call_id,
                         leg_role="external",
                         leg_uuid=eff_uuid,
-                        announcement="Connecting you to a team member. Please stay on the line.",
+                        announcement=announcement,
                     )
                 )
 
@@ -899,7 +995,10 @@ class VoiceService:
             await websocket.accept(subprotocol=subprotocol)
             if leg_role == "external":
                 session.external_ws = websocket
-                if session.mode in ("autonomous", "staff_assist") and session.caller_consented:
+                if (
+                    session.mode in ("voice_verify", "voice_consent")
+                    or (session.mode in ("autonomous", "staff_assist") and session.caller_consented)
+                ):
                     self._start_stt(session, "caller")
             else:
                 session.staff_ws = websocket
@@ -922,7 +1021,7 @@ class VoiceService:
                             if target is not None:
                                 with suppress(Exception):
                                     await target.send_bytes(frame)
-                        if session.mode in ("autonomous", "staff_assist"):
+                        if session.mode in ("voice_verify", "voice_consent", "autonomous", "staff_assist"):
                             speaker = "caller" if leg_role == "external" else "staff"
                             q = session.stt_queues.get(speaker)
                             if q is not None:
@@ -946,7 +1045,9 @@ class VoiceService:
                                 if frame_leg and token_leg_uuid and str(frame_leg) != token_leg_uuid:
                                     raise Problem(401, "media_leg_mismatch", "Media leg mismatch.")
                                 ws_meta_verified = True
-                            except Exception:
+                                log.info("WS verified call=%s role=%s mode=%s", call_id, leg_role, session.mode)
+                            except Exception as exc:
+                                log.warning("WS auth failed call=%s err=%s", call_id, exc)
                                 await websocket.close(code=4401)
                                 return
                         elif meta.get("event") == "transcript" and meta.get("text"):
