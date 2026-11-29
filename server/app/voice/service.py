@@ -212,6 +212,7 @@ class VoiceService:
                 elif kind == "outbound_phone":
                     status = await self._handle_outbound_phone_job(client, job_id, org_id, case_id, payload)
             except Exception:
+                log.exception("Voice job failed id=%s kind=%s", job_id, kind)
                 status = "failed"
             await client.post(
                 f"/api/internal/voice/jobs/{job_id}/finish",

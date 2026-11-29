@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     def model_post_init(self, _context):
         self.database_path = ROOT / self.database_path
         self.arbio_pack_path = ROOT / self.arbio_pack_path
+        if self.vonage_private_key_path and not Path(self.vonage_private_key_path).is_absolute():
+            candidate = ROOT / self.vonage_private_key_path
+            if candidate.exists():
+                self.vonage_private_key_path = str(candidate)
 
 
 settings = Settings()
