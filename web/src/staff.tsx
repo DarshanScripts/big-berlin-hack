@@ -15,6 +15,7 @@ import { CopilotRail } from './copilot-rail'
 
 const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
+const loadMetrics = () => opsApi.metrics()
 
 function OfferCard({ offer, update }: { offer: CallOffer; update: (offer: CallOffer) => void }) {
 	const [fresh, setFresh] = useState<CallOffer>()
@@ -44,6 +45,7 @@ function StaffQueue() {
 	const loadPending = useCallback(() => opsApi.calls('handoff_pending', callCursor), [callCursor])
 	const pending = usePoll(loadPending, 2000)
 	const calls = usePoll(allCalls, 2000)
+	const metrics = usePoll(loadMetrics, 10000)
 	const [accepted, setAccepted] = useState<CallOffer[]>([])
 	const tracked = new Map(accepted.map(offer => [offer.callId, offer]))
 	for (const pendingOffer of pending.data?.items ?? []) {
@@ -72,6 +74,17 @@ function StaffQueue() {
 			<PageTitle focus={false}>Case queue & handoffs</PageTitle>
 			<a className="text-link" href="/ops">Case overview</a>
 		</div>
+		{metrics.data && <section className="card" aria-label="Operations metrics">
+			<div className="inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+				<span><strong>Automation:</strong> {Math.round(metrics.data.automationRate * 100)}% ({metrics.data.autonomousCompleted}/{metrics.data.eligibleRoutineStarted})</span>
+				<span><strong>Handoffs:</strong> {Math.round(metrics.data.handoffRate * 100)}% ({metrics.data.handoffCount})</span>
+				<span><strong>Reopened:</strong> {Math.round(metrics.data.reopeningRate * 100)}% ({metrics.data.reopenedCount})</span>
+				<span><strong>Follow-ups queued:</strong> {metrics.data.pendingFollowups}</span>
+				<span><strong>Stuck jobs:</strong> {metrics.data.stuckJobs.length}</span>
+				<span><strong>Callback alerts:</strong> {metrics.data.handoffFailures.length}</span>
+				{metrics.data.inboundReviewCount > 0 && <span className="badge waiting">Mail review: {metrics.data.inboundReviewCount}</span>}
+			</div>
+		</section>}
 		<div className="desk-grid compact-grid">
 			<section className="card">
 				<h2>Case queue</h2>

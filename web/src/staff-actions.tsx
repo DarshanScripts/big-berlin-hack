@@ -110,6 +110,34 @@ export function StaffActions({ item, lookupCallId, refresh }: {
 			</>} action={form => ({ type: 'record_observation', data: {
 				kind: value(form, 'kind'), sourceRef: value(form, 'sourceRef'), summary: value(form, 'summary'),
 			} })} />
+			<ActionForm title="Create work / Shared repair" submit={submit} disabled={disabled} fields={<>
+				<label>Work kind<input name="kind" placeholder="e.g. Building boiler repair or Relocation check" required /></label>
+				<label>Scope<select name="scope" defaultValue="unit">
+					<option value="unit">Unit</option>
+					<option value="building">Shared building</option>
+					<option value="reservation">Reservation</option>
+				</select></label>
+				<label>Owner team<input name="ownerTeam" defaultValue="Berlin Property Management" required /></label>
+				<label>Details<input name="detail" placeholder="Optional scope / part / ETA note" /></label>
+				<label>Due in (hours)<input name="hours" type="number" min={1} max={168} defaultValue={4} required /></label>
+				<label className="checkbox"><input name="blocking" type="checkbox" defaultChecked /> Blocks case closure</label>
+			</>} action={form => {
+				const hrs = Math.max(1, Number(value(form, 'hours')) || 4)
+				const dueAt = new Date(Date.now() + hrs * 3600_000).toISOString()
+				const rawScope = value(form, 'scope')
+				const scope = rawScope === 'building' ? 'building' : rawScope === 'reservation' ? 'reservation' : 'unit'
+				return {
+					type: 'create_work',
+					data: {
+						kind: value(form, 'kind'),
+						detail: value(form, 'detail') || undefined,
+						scope,
+						ownerTeam: value(form, 'ownerTeam'),
+						dueAt,
+						blocking: form.get('blocking') === 'on',
+					},
+				}
+			}} />
 			<ActionForm title="Schedule follow-up" submit={submit} disabled={disabled} fields={<>
 				<label>Send in (minutes)<input name="minutes" type="number" min={0} max={1440} defaultValue={1} required /></label>
 				<label>Follow-up purpose<textarea name="purpose" required /></label>

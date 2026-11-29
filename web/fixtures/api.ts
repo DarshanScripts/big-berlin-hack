@@ -101,6 +101,25 @@ export function createFixtureApi() {
 				items: [...cases.values()].map(item => ({ ...guestProjection(item), playbookId: item.caseId === 'case-s01' ? 'S01' : 'S09' })),
 				nextCursor: null,
 			})
+			if (method === 'GET' && path === '/api/ops/metrics') {
+				const all = [...cases.values()]
+				return accepted(200, {
+					totalCases: all.length,
+					eligibleRoutineStarted: all.length,
+					autonomousCompleted: all.filter(c => c.status === 'closed').length,
+					automationRate: all.length ? all.filter(c => c.status === 'closed').length / all.length : 0,
+					handoffCount: 1,
+					handoffRate: all.length ? 1 / all.length : 0,
+					reopenedCount: 0,
+					reopeningRate: 0,
+					pendingFollowups: 0,
+					stuckJobs: [],
+					handoffFailures: [],
+					inboundReviewCount: 0,
+					consentRecordsCount: 1,
+					outreachAuditCount: 0,
+				})
+			}
 			if (method === 'GET' && path === '/api/ops/calls') {
 				const mode = url.searchParams.get('mode')
 				return accepted(200, { items: !mode || (offer.mode === mode && !offer.state) ? [offer] : [], nextCursor: null })

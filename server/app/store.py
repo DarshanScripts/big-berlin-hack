@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     resend_webhook_secret: str = ""
     email_from: str = ""
     email_reply_domain: str = ""
+    transcript_retention_days: int = 30
+    max_outbound_attempts_per_contact: int = 5
 
     def model_post_init(self, _context):
         self.database_path = ROOT / self.database_path
@@ -160,7 +162,30 @@ CREATE TABLE IF NOT EXISTS knowledge_vectors (
     dimensions INTEGER NOT NULL, excerpt TEXT NOT NULL, embedding TEXT NOT NULL,
     PRIMARY KEY (org, revision, source_id, scope_id, model)
 );
+CREATE TABLE IF NOT EXISTS call_consents (
+    id TEXT PRIMARY KEY, call_id TEXT NOT NULL, case_id TEXT, org TEXT NOT NULL,
+    actor TEXT NOT NULL, purpose TEXT NOT NULL, granted INTEGER NOT NULL, recorded_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outreach_audit (
+    id TEXT PRIMARY KEY, case_id TEXT NOT NULL, org TEXT NOT NULL, actor TEXT NOT NULL,
+    contact_id TEXT NOT NULL, channel TEXT NOT NULL, purpose TEXT NOT NULL,
+    policy_decision TEXT NOT NULL, provider_id TEXT, occurred_at TEXT NOT NULL
+);
 """
+
+
+def record_call_consent(db, *, call_id, case_id, org, actor, purpose, granted):
+    db.execute(
+        "INSERT INTO call_consents VALUES (?,?,?,?,?,?,?,?)",
+        (new_id(), call_id, case_id, org, actor, purpose, 1 if granted else 0, now().isoformat()),
+    )
+
+
+def record_outreach_audit(db, *, case_id, org, actor, contact_id, channel, purpose, policy_decision, provider_id=None):
+    db.execute(
+        "INSERT INTO outreach_audit VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (new_id(), case_id, org, actor, contact_id, channel, purpose, policy_decision, provider_id, now().isoformat()),
+    )
 
 
 def initialize():

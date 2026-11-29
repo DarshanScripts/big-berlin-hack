@@ -27,7 +27,18 @@ from .intelligence import (
 )
 from .situations import situation_router, warm_all_apartments
 from .store import (
-    Problem, append_event, digest, encode, initialize, new_id, now, replay, settings, transaction,
+    Problem,
+    append_event,
+    digest,
+    encode,
+    initialize,
+    new_id,
+    now,
+    record_call_consent,
+    record_outreach_audit,
+    replay,
+    settings,
+    transaction,
 )
 from .voice.service import VoiceService
 
@@ -262,8 +273,35 @@ def send_turn(case_id: str, body: c.GuestTurn, request: Request, user=Depends(gu
         _, item = case_record(db, case_id, user)
 
         def send():
+            was_closed = item["status"] == "closed"
             item["messages"].append(message(body.text, "inbound"))
-            event_id = save_case(db, item, "guest_message", "guest")
+            lower_msg = body.text.lower()
+            comp_requested = any(k in lower_msg for k in ("compensation", "refund", "money back", "credit", "discount"))
+            if comp_requested and not any(w.get("kind") == "Compensation review" for w in item["workItems"]):
+                due_at = (now() + timedelta(hours=4)).isoformat()
+                item["workItems"].append(dict(
+                    workId=new_id(),
+                    incidentId=case_id,
+                    scope="reservation",
+                    scopeId=user["reservation"],
+                    kind="Compensation review",
+                    detail=body.text[:180],
+                    ownerTeam="Guest Experience",
+                    status="open",
+                    dueAt=due_at,
+                    blocking=False,
+                ))
+                item["replyOwner"] = "staff"
+                item["nextUpdateAt"] = due_at
+            if was_closed:
+                item["status"] = "open"
+                item["nextUpdateAt"] = (now() + timedelta(hours=1)).isoformat()
+                reason = "reopened"
+            elif comp_requested:
+                reason = "compensation_review"
+            else:
+                reason = "guest_message"
+            event_id = save_case(db, item, reason, "guest")
             if item["replyOwner"] == "assistant":
                 enqueue(db, "assistant_turn", case_id, {"eventId": event_id, "version": item["version"]})
             return dict(eventId=event_id, caseId=case_id)
@@ -378,8 +416,38 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     raise Problem(503, "email_unavailable", "Email delivery has not been configured.")
                 if data.channel == "phone" and not settings.voice_service_token:
                     raise Problem(503, "voice_unavailable", "Phone outreach has not been configured.")
-                communication_id = new_id()
                 purpose = "Guest update" if isinstance(body, c.SendUpdate) else data.purpose
+                window_start = (now() - timedelta(hours=24)).isoformat()
+                attempt_count = db.execute(
+                    """SELECT COUNT(*) FROM outreach_audit
+                       WHERE case_id=? AND contact_id=? AND channel=? AND policy_decision='allowed' AND occurred_at>=?""",
+                    (case_id, contact_id, data.channel, window_start),
+                ).fetchone()[0]
+                if attempt_count >= max(1, int(settings.max_outbound_attempts_per_contact)):
+                    record_outreach_audit(
+                        db,
+                        case_id=case_id,
+                        org=row["org"],
+                        actor=user["id"],
+                        contact_id=contact_id,
+                        channel=data.channel,
+                        purpose=purpose,
+                        policy_decision="rate_limited",
+                    )
+                    db.commit()
+                    raise Problem(429, "outbound_limit", "Outbound attempt limit reached for this contact on this case.")
+                communication_id = new_id()
+                record_outreach_audit(
+                    db,
+                    case_id=case_id,
+                    org=row["org"],
+                    actor=user["id"],
+                    contact_id=contact_id,
+                    channel=data.channel,
+                    purpose=purpose,
+                    policy_decision="allowed",
+                    provider_id=communication_id,
+                )
                 item["communications"].append(dict(
                     communicationId=communication_id, channel=data.channel, purpose=purpose,
                     status="queued", updatedAt=now().isoformat(),
@@ -400,6 +468,11 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     evidenceId=new_id(), sourceType=data.kind, sourceRecordId=data.sourceRef,
                     scope="unit", scopeId=row["unit"], effectiveAt=now().isoformat(),
                     excerpt=data.summary, visibility="staff"))
+                low_obs = data.summary.lower()
+                if data.kind == "technician_finding" and any(k in low_obs for k in ("part", "still needed", "not fixed", "ordered")):
+                    if item["status"] != "closed":
+                        item["status"] = "waiting"
+                        item["nextUpdateAt"] = (now() + timedelta(hours=2)).isoformat()
             elif isinstance(body, c.UpdateWork):
                 work = next((entry for entry in item["workItems"] if entry["workId"] == data.workId), None)
                 if not work:
@@ -408,9 +481,20 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     raise Problem(422, "evidence_invalid", "Select evidence linked to this case.")
                 if data.dueAt.utcoffset() is None:
                     raise Problem(422, "due_at_invalid", "Supply a due time with a timezone.")
+                prev_status = work["status"]
                 work.update(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
                 if item["status"] != "closed":
                     item["status"] = "waiting" if data.status == "waiting" else "open"
+                if prev_status != "done" and data.status == "done":
+                    has_confirm = db.execute("SELECT 1 FROM resolution WHERE case_id=?", (case_id,)).fetchone()
+                    if not has_confirm:
+                        confirm_due = (now() + timedelta(minutes=15)).isoformat()
+                        db.execute(
+                            "UPDATE jobs SET state='cancelled' WHERE case_id=? AND kind='followup' AND state='queued' AND json_extract(payload,'$.purpose')='Confirm fix with guest'",
+                            (case_id,),
+                        )
+                        enqueue(db, "followup", case_id, {"dueAt": confirm_due, "purpose": "Confirm fix with guest"})
+                        item["nextUpdateAt"] = confirm_due
                 if work["scope"] == "building":
                     siblings = db.execute("SELECT id, snapshot FROM cases WHERE org=? AND id!=?", (row["org"], case_id)).fetchall()
                     for sib in siblings:
@@ -684,6 +768,16 @@ def control_call(call_id, body, user, kind):
                 if not db.execute("SELECT 1 FROM staff_phones WHERE staff_id=?", (user["id"],)).fetchone():
                     raise Problem(422, "staff_phone_missing", "Enroll this staff member with a verified phone first.")
                 call["state"] = "ringing"
+                if isinstance(body, c.AcceptCall):
+                    record_call_consent(
+                        db,
+                        call_id=call_id,
+                        case_id=item["caseId"],
+                        org=user["org"],
+                        actor=user["id"],
+                        purpose="staff_live_assist",
+                        granted=body.allowLiveAssist,
+                    )
             else:
                 if call["mode"] != "staff_assist":
                     raise Problem(409, "call_unavailable", "Assist is not active on this call.")
@@ -860,6 +954,19 @@ class AgentChatResponse(c.Payload):
     source: Literal["rag_llm", "rag_derived"]
 
 
+class StuckJobItem(c.Payload):
+    jobId: str
+    caseId: str
+    kind: str
+    createdAt: str
+
+
+class HandoffFailureItem(c.Payload):
+    callId: str
+    caseId: str | None = None
+    reason: str
+
+
 class OpsMetricsResponse(c.Payload):
     totalCases: int
     eligibleRoutineStarted: int
@@ -870,6 +977,11 @@ class OpsMetricsResponse(c.Payload):
     reopenedCount: int
     reopeningRate: float
     pendingFollowups: int
+    stuckJobs: list[StuckJobItem] = []
+    handoffFailures: list[HandoffFailureItem] = []
+    inboundReviewCount: int = 0
+    consentRecordsCount: int = 0
+    outreachAuditCount: int = 0
 
 
 @app.post("/api/ops/agent/chat", response_model=AgentChatResponse)
@@ -1044,21 +1156,53 @@ def ops_metrics(user=Depends(staff)):
             ).fetchall()
         }
         followups = db.execute("SELECT COUNT(*) FROM jobs WHERE kind='followup' AND state='queued'").fetchone()[0]
+        stuck_cutoff = (now() - timedelta(minutes=30)).isoformat()
+        stuck_rows = db.execute(
+            """SELECT j.id, j.case_id, j.kind, j.created_at FROM jobs j
+               JOIN cases c ON c.id=j.case_id
+               WHERE c.org=? AND j.state IN ('claimed','needs_review') AND j.created_at<=?
+               ORDER BY j.created_at LIMIT 20""",
+            (user["org"], stuck_cutoff),
+        ).fetchall()
+        inbound_review = db.execute("SELECT COUNT(*) FROM inbound_mail_review").fetchone()[0]
+        consent_count = db.execute("SELECT COUNT(*) FROM call_consents WHERE org=?", (user["org"],)).fetchone()[0]
+        audit_count = db.execute("SELECT COUNT(*) FROM outreach_audit WHERE org=?", (user["org"],)).fetchone()[0]
+        unlinked_rows = db.execute("SELECT payload FROM unlinked_calls WHERE org=?", (user["org"],)).fetchall()
     total = len(rows)
     eligible = 0
     autonomous_done = 0
     handoff_cases = 0
+    handoff_failures: list[HandoffFailureItem] = []
     for r in rows:
         snap = json.loads(r["snapshot"])
         cid = r["id"]
         had_handoff = cid in handoffs or snap.get("replyOwner") == "staff"
         if had_handoff:
             handoff_cases += 1
+        active_call = snap.get("activeCall")
+        if isinstance(active_call, dict) and active_call.get("state") in {"callback", "failed"}:
+            handoff_failures.append(
+                HandoffFailureItem(
+                    callId=str(active_call.get("callId") or ""),
+                    caseId=cid,
+                    reason=str(active_call.get("terminalReason") or active_call.get("state") or "callback"),
+                )
+            )
         is_eligible = r["playbook"] in {"S09", "other"} or not had_handoff
         if is_eligible:
             eligible += 1
             if snap.get("status") == "closed" and not had_handoff:
                 autonomous_done += 1
+    for ur in unlinked_rows:
+        up = json.loads(ur["payload"])
+        if up.get("state") in {"callback", "failed"}:
+            handoff_failures.append(
+                HandoffFailureItem(
+                    callId=str(up.get("callId") or ""),
+                    caseId=None,
+                    reason=str(up.get("terminalReason") or up.get("state") or "callback"),
+                )
+            )
     auto_rate = round(autonomous_done / eligible, 3) if eligible else 0.0
     handoff_rate = round(handoff_cases / total, 3) if total else 0.0
     reopen_rate = round(len(reopened) / total, 3) if total else 0.0
@@ -1072,6 +1216,14 @@ def ops_metrics(user=Depends(staff)):
         reopenedCount=len(reopened),
         reopeningRate=reopen_rate,
         pendingFollowups=followups,
+        stuckJobs=[
+            StuckJobItem(jobId=r["id"], caseId=r["case_id"], kind=r["kind"], createdAt=r["created_at"])
+            for r in stuck_rows
+        ],
+        handoffFailures=handoff_failures,
+        inboundReviewCount=inbound_review,
+        consentRecordsCount=consent_count,
+        outreachAuditCount=audit_count,
     )
 
 
@@ -1428,6 +1580,16 @@ def resolve_voice_caller(body: CallerResolveRequest):
 
 @app.post("/api/internal/voice/calls/register", dependencies=[Depends(voice)])
 def register_livekit_call(body: RegisterLiveKitCallRequest):
+    with transaction(write=True) as db:
+        record_call_consent(
+            db,
+            call_id=body.callId,
+            case_id=body.caseId,
+            org=body.orgId,
+            actor=f"caller:{body.reservationId or 'unverified'}",
+            purpose="voice_transcription",
+            granted=body.callerConsented,
+        )
     return voice_service.register_livekit_call(
         call_id=body.callId,
         livekit_room=body.livekitRoom,

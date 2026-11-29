@@ -60,6 +60,23 @@ export const callPage = z.object({ items: z.array(callOffer), nextCursor: z.stri
 export const actionReceipt = turnReceipt.extend({
 	version: z.number().int(), communicationId: z.string().nullish(), callId: z.string().nullish(),
 })
+export const opsMetrics = z.object({
+	totalCases: z.number().int(),
+	eligibleRoutineStarted: z.number().int(),
+	autonomousCompleted: z.number().int(),
+	automationRate: z.number(),
+	handoffCount: z.number().int(),
+	handoffRate: z.number(),
+	reopenedCount: z.number().int(),
+	reopeningRate: z.number(),
+	pendingFollowups: z.number().int(),
+	stuckJobs: z.array(z.object({ jobId: z.string(), caseId: z.string(), kind: z.string(), createdAt: z.string() })).optional().default([]),
+	handoffFailures: z.array(z.object({ callId: z.string(), caseId: z.string().nullable(), reason: z.string() })).optional().default([]),
+	inboundReviewCount: z.number().int().optional().default(0),
+	consentRecordsCount: z.number().int().optional().default(0),
+	outreachAuditCount: z.number().int().optional().default(0),
+})
+export type OpsMetrics = z.infer<typeof opsMetrics>
 
 const envelope = z.object({ eventId: z.string().nullish(), caseId: z.string(), occurredAt: stamp })
 export const staffEvent = z.discriminatedUnion('type', [

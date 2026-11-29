@@ -96,6 +96,67 @@ def complete(job, state, provider_id=None):
                 mark(db, job["case_id"], payload["communicationId"], event["status"], provider_id)
 
 
+def reconcile_interrupted_calls():
+    reconciled = 0
+    ts = now()
+    ts_iso = ts.isoformat()
+    due_iso = (ts + timedelta(minutes=15)).isoformat()
+    with transaction(write=True) as db:
+        rows = db.execute(
+            """SELECT id, snapshot FROM cases
+               WHERE json_type(snapshot,'$.activeCall')='object'
+                 AND json_extract(snapshot,'$.activeCall.mode')!='ended'"""
+        ).fetchall()
+        for row in rows:
+            item = json.loads(row["snapshot"])
+            call = item.get("activeCall") or {}
+            if call.get("mode") == "ended":
+                continue
+            call["mode"] = "ended"
+            call["state"] = "callback"
+            call["terminalReason"] = "process_restarted"
+            call["version"] = int(call.get("version", 1)) + 1
+            item["activeCall"] = call
+            if item.get("status") != "closed":
+                item["nextUpdateAt"] = due_iso
+            item["version"] += 1
+            db.execute("UPDATE cases SET snapshot=? WHERE id=?", (encode(item), row["id"]))
+            append_event(db, row["id"], "call.state", call)
+            db.execute(
+                "UPDATE jobs SET state='cancelled' WHERE case_id=? AND kind='followup' AND state='queued' AND json_extract(payload,'$.purpose')='Interrupted call callback'",
+                (row["id"],),
+            )
+            db.execute(
+                "INSERT INTO jobs VALUES (?,?,?,?,?,?)",
+                (new_id(), "followup", row["id"], ts_iso, "queued", encode({"dueAt": due_iso, "purpose": "Interrupted call callback"})),
+            )
+            reconciled += 1
+        unlinked = db.execute("SELECT call_id, payload FROM unlinked_calls").fetchall()
+        for urow in unlinked:
+            payload = json.loads(urow["payload"])
+            if payload.get("mode") != "ended" and payload.get("state") != "callback":
+                payload["state"] = "callback"
+                payload["terminalReason"] = "process_restarted"
+                payload["version"] = int(payload.get("version", 1)) + 1
+                db.execute(
+                    "UPDATE unlinked_calls SET payload=?, updated_at=? WHERE call_id=?",
+                    (encode(payload), ts_iso, urow["call_id"]),
+                )
+                reconciled += 1
+    return reconciled
+
+
+def prune_expired_transcripts():
+    days = max(1, int(settings.transcript_retention_days))
+    cutoff = (now() - timedelta(days=days)).isoformat()
+    with transaction(write=True) as db:
+        cur = db.execute(
+            "DELETE FROM events WHERE type='transcript.segment' AND at<?",
+            (cutoff,),
+        )
+        return cur.rowcount
+
+
 def recover():
     with transaction(write=True) as db:
         rows = db.execute("SELECT * FROM jobs WHERE kind='outbound_email' AND state='claimed'").fetchall()
@@ -104,6 +165,8 @@ def recover():
             db.execute("UPDATE jobs SET state=? WHERE id=?", (state, row["id"]))
             if state == "needs_review":
                 mark(db, row["case_id"], json.loads(row["payload"])["communicationId"], state)
+    reconcile_interrupted_calls()
+    prune_expired_transcripts()
 
 
 def send(job):
@@ -164,8 +227,12 @@ def process_followups():
 
 async def worker():
     await asyncio.to_thread(recover)
+    cycles = 0
     while True:
         await asyncio.to_thread(process_followups)
+        cycles += 1
+        if cycles % 60 == 0:
+            await asyncio.to_thread(prune_expired_transcripts)
         if configured():
             job = await asyncio.to_thread(claim)
             if job:
