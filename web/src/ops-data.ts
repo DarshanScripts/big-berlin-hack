@@ -25,12 +25,19 @@ export const situationRow = z.object({
 	ongoingCount: z.number().int().optional(),
 })
 
+export const relatedSituationSchema = z.object({
+	id: z.string(),
+	title: z.string(),
+	cluster,
+})
+
 export const situationSchema = situationRow.extend({
 	brief: z.string(),
 	nextAction: z.string().optional(),
 	urgency: urgencySchema.optional(),
 	briefSource: z.enum(['llm', 'derived']).optional(),
 	liveCaseIds: z.array(z.string()).optional(),
+	relatedSituations: z.array(relatedSituationSchema).default([]),
 	events: z.array(z.object({
 		id: z.string(),
 		kind: z.enum(['case', 'message', 'call', 'transcript', 'repair', 'update', 'suggestion', 'reservation']),
@@ -41,6 +48,8 @@ export const situationSchema = situationRow.extend({
 		sourceLabel: z.string().optional(),
 		state: eventStateSchema.optional(),
 		snap: z.string().optional(),
+		situationId: z.string().nullish(),
+		situationTitle: z.string().nullish(),
 	})),
 })
 
@@ -56,6 +65,13 @@ export const timelineIntelSchema = z.object({
 	})),
 })
 
+export const citationDocumentSchema = z.object({
+	text: z.string(),
+	passages: z.array(z.string()),
+	excerptOnly: z.boolean(),
+})
+export type CitationDocument = z.infer<typeof citationDocumentSchema>
+
 export const agentChatResponseSchema = z.object({
 	reply: z.string(),
 	citations: z.array(z.object({
@@ -63,6 +79,7 @@ export const agentChatResponseSchema = z.object({
 		sourceType: z.string(),
 		label: z.string(),
 		excerpt: z.string(),
+		document: citationDocumentSchema.nullish(),
 	})),
 	suggestedNextStep: z.string().nullish(),
 	source: z.enum(['rag_llm', 'rag_derived']),

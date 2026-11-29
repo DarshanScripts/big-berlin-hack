@@ -198,6 +198,21 @@ def test_mid_call_rag_chat_searches_reservation_transcript_knowledge_and_roster(
         assert r1.status_code == 200, r1.text
         body1 = r1.json()
         assert "15 degrees" in body1["reply"] or any("15 degrees" in c["excerpt"] for c in body1["citations"])
+        transcript_source = next(c["document"] for c in body1["citations"] if c["sourceType"] == "transcript")
+        assert transcript_source["excerptOnly"] is False
+        assert "caller: The thermostat displays 15 degrees" in transcript_source["text"]
+        assert any("15 degrees" in passage for passage in transcript_source["passages"])
+
+        case_path = f"/api/ops/cases/{case_id}"
+        case = staff.get(case_path).json()
+        source_evidence = next(e for e in case["evidence"] if e["sourceType"] in {"repair", "equipment"})
+        source_path = case_path + f"/evidence/{source_evidence['evidenceId']}/source"
+        source = staff.get(source_path)
+        assert source.status_code == 200
+        assert source.json()["excerptOnly"] is False
+        assert source.json()["passages"]
+        assert all(passage in source.json()["text"] for passage in source.json()["passages"])
+        assert guest.get(source_path).status_code == 403
 
         r2 = staff.post(
             "/api/ops/agent/chat",

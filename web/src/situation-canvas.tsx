@@ -1,10 +1,10 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent } from 'react'
-import { AnimatePresence, MotionConfig } from 'motion/react'
+import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { request } from './api'
 import { usePoll } from './hooks'
 import { situationSchema } from './ops-data'
-import { buildTimelinePlot } from './situation-timeline-data'
+import { buildTimelinePlot, toneLabel } from './situation-timeline-data'
 import type { AnnotatedPlotEvent, ThreadTopic } from './situation-timeline-data'
 import { SubwayTracePanel } from './subway-trace'
 import { TimelineAxes } from './timeline-axes'
@@ -31,7 +31,7 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 	const dividerFilterId = `divider-brush-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
 
 	const load = useCallback(
-		() => request(`/api/ops/situations/${encodeURIComponent(situationId)}`, situationSchema),
+		() => request(`/api/ops/situations/${encodeURIComponent(situationId)}?scope=unit`, situationSchema),
 		[situationId],
 	)
 	const { data, error, refresh } = usePoll(load, 5000)
@@ -55,27 +55,37 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 		if (!threadEvents.length) return null
 		const legendEntry = threadLegend.find(item => item.threadId === selectedTrace.threadId)
 		const lineEntry = threadLines.find(item => item.threadId === selectedTrace.threadId)
+		const selectedEv = threadEvents.find(ev => ev.id === selectedTrace.eventId) ?? threadEvents[threadEvents.length - 1]
 		return {
+			threadId: selectedTrace.threadId,
 			events: threadEvents,
-			selectedEventId: threadEvents.some(ev => ev.id === selectedTrace.eventId)
-				? selectedTrace.eventId
-				: threadEvents[threadEvents.length - 1].id,
-			color: lineEntry?.color ?? legendEntry?.color ?? '#7be3ff',
+			selectedEventId: selectedEv.id,
+			tone: lineEntry?.tone ?? legendEntry?.tone ?? selectedEv.tone,
+			problemTitle: lineEntry?.problemTitle ?? legendEntry?.problemTitle ?? selectedEv.snap,
+			color: lineEntry?.color ?? legendEntry?.color ?? '#4a88b5',
 			locator: lineEntry?.locator ?? legendEntry?.locator ?? threadEvents[0].locator,
 		}
 	}, [selectedTrace, points, threadLegend, threadLines])
+
+	const apartmentTitle = data?.units[0] ?? data?.title ?? situationId
+	const activeTitle = activeTrace ? activeTrace.problemTitle : apartmentTitle
+	const issueCount = data?.relatedSituations?.length ?? 0
 
 	const handleSelectEvent = useCallback((ev: AnnotatedPlotEvent) => {
 		setSelectedTrace({ threadId: ev.threadId, eventId: ev.id })
 	}, [])
 
 	const handleSelectLegendThread = useCallback((threadId: ThreadTopic) => {
+		if (selectedTrace?.threadId === threadId) {
+			setSelectedTrace(null)
+			return
+		}
 		const threadEvents = points
 			.filter(point => point.threadId === threadId)
 			.flatMap(point => point.events)
 		const latest = threadEvents.at(-1)
 		if (latest) setSelectedTrace({ threadId, eventId: latest.id })
-	}, [points])
+	}, [points, selectedTrace?.threadId])
 
 	const updateSplitFromClientX = useCallback((clientX: number) => {
 		const grid = gridRef.current
@@ -129,15 +139,6 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 	return (
 		<MotionConfig reducedMotion="user">
 			<div className={`sit-canvas${dragging ? ' is-resizing' : ''}`} data-situation-id={situationId}>
-				<img
-					className="sit-canvas-sky"
-					src="/sky-backdrop.jpg"
-					alt=""
-					aria-hidden="true"
-					decoding="async"
-					fetchPriority="high"
-				/>
-
 				<div
 					ref={gridRef}
 					className="sit-split"
@@ -146,30 +147,59 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 					<section className="sit-col sit-col-timeline" aria-label="Timeline plot">
 						<div className="sit-plot-header">
 							<div className="sit-plot-heading">
-								<span className="sit-plot-code">
-									{data ? `${data.id}${data.units.length ? ` · ${data.units.join(', ')}` : ''}` : situationId}
-								</span>
-								{data?.title ? <h1 className="sit-plot-title">{data.title}</h1> : null}
+								<AnimatePresence mode="wait">
+									<motion.h1
+										key={activeTitle}
+										className="sit-plot-title"
+										initial={{ opacity: 0, y: 4 }}
+										animate={{ opacity: 1, y: 0 }}
+										exit={{ opacity: 0, y: -4 }}
+										transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+									>
+										{activeTitle}
+									</motion.h1>
+								</AnimatePresence>
+								{activeTrace ? (
+									<>
+										<span className="sit-status-pill" data-tone={activeTrace.tone}>
+											{toneLabel(activeTrace.tone)}
+										</span>
+										<button
+											type="button"
+											className="sit-heading-back"
+											onClick={() => setSelectedTrace(null)}
+										>
+											← {apartmentTitle}
+										</button>
+									</>
+								) : (
+									<span className="sit-plot-code">
+										{issueCount > 1
+											? `${issueCount} active issues · All activity`
+											: data
+												? `${data.id} · All activity`
+												: situationId}
+									</span>
+								)}
 							</div>
 
-							<div className="sit-legend-box" role="region" aria-label="Graph legend">
+							<div className="sit-header-bar" role="region" aria-label="Timeline key">
 								<div className="sit-legend" aria-label="Status key">
-									<span className="sit-legend-label">Status</span>
-									<span className="sit-legend-item" data-tone="completed-older">Earlier</span>
-									<span className="sit-legend-item" data-tone="completed-latest">Latest</span>
-									<span className="sit-legend-item" data-tone="assigned">Ongoing</span>
-									<span className="sit-legend-item" data-tone="critical">Urgent</span>
+									<span className="sit-legend-item" data-tone="completed-older">Completed</span>
+									<span className="sit-legend-item" data-tone="completed-latest">Accomplished</span>
+									<span className="sit-legend-item" data-tone="assigned">Pending</span>
+									<span className="sit-legend-item" data-tone="critical">Critical</span>
 								</div>
 
 								{threadLegend.length > 0 ? (
-									<div className="sit-thread-legend" aria-label="Connected locator threads">
-										<span className="sit-legend-label">Locators</span>
+									<div className="sit-thread-legend" aria-label="Timeline problems and tracks">
 										{threadLegend.map(entry => (
 											<button
 												key={entry.threadId}
 												type="button"
-												className={`sit-thread-legend-item${effectiveHoverThread === entry.threadId ? ' is-active' : ''}`}
+												className={`sit-thread-legend-item${effectiveHoverThread === entry.threadId ? ' is-active' : ''}${selectedTrace?.threadId === entry.threadId ? ' is-selected' : ''}`}
 												data-connected={entry.connected ? 'true' : 'false'}
+												aria-pressed={selectedTrace?.threadId === entry.threadId}
 												onMouseEnter={() => setHoveredThread(entry.threadId)}
 												onMouseLeave={() => setHoveredThread(null)}
 												onFocus={() => setHoveredThread(entry.threadId)}
@@ -185,7 +215,7 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 												) : (
 													<span className="sit-thread-solo" aria-hidden="true" />
 												)}
-												<span className="sit-thread-locator">{entry.locator}</span>
+												<span className="sit-thread-locator">{entry.problemTitle}</span>
 											</button>
 										))}
 									</div>
@@ -207,6 +237,7 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 								hoveredThread={effectiveHoverThread}
 								selectedEventId={activeTrace?.selectedEventId ?? null}
 								onHoverThread={setHoveredThread}
+								onSelectThread={handleSelectLegendThread}
 								onSelectEvent={handleSelectEvent}
 							/>
 						</div>

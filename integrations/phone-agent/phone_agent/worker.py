@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from collections.abc import AsyncIterable
-from contextlib import suppress
-from dataclasses import dataclass, field
+from contextlib import aclosing, suppress
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
@@ -614,11 +615,80 @@ class ArbioVoiceAgent(Agent):
             )
 
 
+class StaffWebAgent(Agent):
+    def __init__(self, ctx: JobContext, client: ArbioCaseClient, grant: str, participant: str) -> None:
+        super().__init__(instructions="Be neutral and laconic. Lead with the answer. Use one short sentence when possible.")
+        self.ctx = ctx
+        self.client = client
+        self.grant = grant
+        self.participant = participant
+
+    async def stt_node(
+        self, audio: AsyncIterable[rtc.AudioFrame], model_settings: ModelSettings,
+    ) -> AsyncIterable[stt.SpeechEvent]:
+        fragments: list[str] = []
+        async for event in Agent.default.stt_node(self, audio, model_settings):
+            if event.type in (stt.SpeechEventType.START_OF_SPEECH, stt.SpeechEventType.FINAL_TRANSCRIPT):
+                fragments.clear()
+            if event.type == stt.SpeechEventType.INTERIM_TRANSCRIPT and event.alternatives:
+                first, *other = event.alternatives
+                fragments.append(first.text)
+                first = replace(first, text=" ".join(fragments))
+                event = replace(event, alternatives=[first, *other])
+            yield event
+
+    async def send_turn(self, turn: dict[str, Any]) -> None:
+        try:
+            await self.ctx.room.local_participant.send_text(
+                json.dumps(turn, ensure_ascii=False),
+                topic="arbio.voice", destination_identities=[self.participant],
+            )
+        except Exception:
+            log.warning("Staff voice transcript could not be forwarded.")
+
+    async def llm_node(
+        self, chat_ctx: llm.ChatContext, tools: list[llm.Tool], model_settings: ModelSettings,
+    ) -> AsyncIterable[llm.ChatChunk | str]:
+        turns = [
+            {"role": "employee" if item.role == "user" else "assistant", "text": item.text_content}
+            for item in chat_ctx.items
+            if isinstance(item, llm.ChatMessage) and item.role in {"user", "assistant"} and item.text_content
+        ]
+        if not turns or turns[-1]["role"] != "employee":
+            return
+        question = turns[-1]["text"][:8000]
+        turn = {"id": uuid4().hex, "role": "assistant"}
+        partial = ""
+        try:
+            async with aclosing(self.client.stream_staff_chat(self.grant, question, turns[-7:-1])) as frames:
+                async for frame in frames:
+                    if frame["type"] == "text":
+                        partial = frame["text"]
+                        await self.send_turn({**turn, "text": partial, "final": False})
+                    elif frame["type"] == "done":
+                        result = frame["data"]
+                        break
+                else:
+                    raise RuntimeError("Staff voice response ended before completion.")
+        except asyncio.CancelledError:
+            if partial:
+                await self.send_turn({**turn, "text": partial, "final": True})
+            raise
+        except Exception:
+            log.warning("Staff voice retrieval failed.")
+            result = {"reply": "The case lookup is unavailable.", "citations": [], "source": "rag_derived"}
+        reply = result.get("reply") or "No matching record."
+        await self.send_turn({**turn, "text": reply, "final": True, "answer": result})
+        spoken = re.sub(r"(?m)^\s*(?:[-*]|\d+\.)\s+", "", reply)
+        spoken = re.sub(r"\*\*(.+?)\*\*|`([^`]+)`", lambda match: match[1] or match[2], spoken)
+        yield ". ".join(line.strip().rstrip(".") for line in spoken.splitlines() if line.strip())
+
+
 def prewarm(process: JobProcess) -> None:
     process.userdata["vad"] = silero.VAD.load()
 
 
-def create_server(settings: AgentSettings) -> AgentServer:
+def create_server(settings: AgentSettings, *, staff_web: bool = False) -> AgentServer:
     server = AgentServer(
         host="127.0.0.1",
         port=0,
@@ -628,7 +698,8 @@ def create_server(settings: AgentSettings) -> AgentServer:
         api_secret=settings.livekit_api_secret.get_secret_value(),
     )
     server.setup_fnc = prewarm
-    server.rtc_session(entrypoint, agent_name=settings.livekit_agent_name)
+    agent_name = f"{settings.livekit_agent_name}-staff" if staff_web else settings.livekit_agent_name
+    server.rtc_session(entrypoint, agent_name=agent_name)
     return server
 
 
@@ -646,8 +717,17 @@ def _parse_job_metadata(raw: str) -> dict[str, Any] | None:
 async def entrypoint(ctx: JobContext) -> None:
     settings = AgentSettings()
     await ctx.connect()
+    dispatch_metadata = _parse_job_metadata(ctx.job.metadata) or {}
+    is_staff_web = dispatch_metadata.get("mode") == "staff-web"
     async with asyncio.timeout(45):
-        caller = await ctx.wait_for_participant(kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP)
+        if is_staff_web:
+            participant = dispatch_metadata.get("participant")
+            grant = dispatch_metadata.get("grant")
+            if not isinstance(participant, str) or not isinstance(grant, str):
+                return
+            caller = await ctx.wait_for_participant(identity=participant)
+        else:
+            caller = await ctx.wait_for_participant(kind=rtc.ParticipantKind.PARTICIPANT_KIND_SIP)
 
     gradium_key = settings.gradium_api_key.get_secret_value()
     raw_effort = (settings.gemini_thinking_level or "none").strip().lower()
@@ -667,6 +747,20 @@ async def entrypoint(ctx: JobContext) -> None:
             **({"voice_id": settings.gradium_voice_id} if settings.gradium_voice_id else {}),
         ),
     )
+
+    if is_staff_web:
+        client = ArbioCaseClient(
+            base_url=settings.api_internal_url,
+            voice_token=settings.voice_service_token.get_secret_value(),
+        )
+        ctx.add_shutdown_callback(client.aclose)
+        agent = StaffWebAgent(ctx, client, grant, caller.identity)
+        await session.start(
+            agent=agent,
+            room=ctx.room,
+            room_options=room_io.RoomOptions(participant_identity=caller.identity),
+        )
+        return
 
     if ctx.job.metadata == CALLBACK_METADATA:
         agent = Agent(instructions=REHEARSAL_INSTRUCTIONS)
@@ -897,4 +991,4 @@ async def entrypoint(ctx: JobContext) -> None:
 
 
 if __name__ == "__main__":
-    cli.run_app(create_server(AgentSettings()))
+    cli.run_app(create_server(AgentSettings(), staff_web=os.environ.get("ARBIO_STAFF_VOICE_WORKER") == "1"))

@@ -187,6 +187,13 @@ class LiveKitSipBridge:
             except Exception as exc:
                 log.warning("LiveKit trunk cleanup skipped trunk=%s err=%s", trunk_id, exc)
 
+    async def dispatch_staff_voice(self, room: str, participant: str, grant: str) -> None:
+        await self._twirp("livekit.AgentDispatchService", "CreateDispatch", {
+            "agent_name": f"{settings.livekit_agent_name}-staff",
+            "room": room,
+            "metadata": json.dumps({"mode": "staff-web", "participant": participant, "grant": grant}),
+        }, room=room)
+
     async def send_room_control(self, room_name: str, payload: dict[str, Any]) -> bool:
         if not self.has_room_api or not room_name:
             return False

@@ -33,3 +33,5 @@ npm run e2e
 Use the [case service runbook](../server/README.md) for dataset import, enrollment, and live mode. The staff overview at `/ops` groups real records from the imported challenge dataset into four issue types. Open a dot or table row to inspect its date and time timeline. The staff call and work controls remain available for active cases.
 
 FastAPI serves the current OpenAPI contract. See the case service runbook for the voice integration endpoints and provider requirements.
+
+In live mode, open a situation as staff and press the voice orb once. Wait for **Listening**, then speak and pause for the reply. Press the orb again to end the conversation. The startup script registers a dedicated browser worker named `<LIVEKIT_AGENT_NAME>-staff`. Its log is `var/arbio-local/staff-worker.log`.

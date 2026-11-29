@@ -7,12 +7,16 @@ export type RawTimelineEvent = SituationData['events'][number]
 export type PlotTone = 'critical' | 'assigned' | 'completed-latest' | 'completed-older'
 
 export type ThreadTopic =
+	| 'noise'
+	| 'pets'
+	| 'extension'
 	| 'internet'
 	| 'heating'
 	| 'access'
 	| 'conflict'
 	| 'plumbing'
 	| 'appliances'
+	| 'maintenance'
 	| 'cleanliness'
 	| 'stay'
 	| 'general'
@@ -38,6 +42,7 @@ export type TimelinePlotPoint = {
 	locator: string
 	dominantTone: PlotTone
 	primaryChannel: SourceChannel
+	primarySourceLabel: string
 	events: AnnotatedPlotEvent[]
 	primarySnap: string
 	timeLabel: string
@@ -48,6 +53,7 @@ export type TimelinePlotPoint = {
 export type TimelineThreadLine = {
 	threadId: ThreadTopic
 	threadLabel: string
+	problemTitle: string
 	locator: string
 	color: string
 	dashed: boolean
@@ -59,6 +65,8 @@ export type ThreadLegendEntry = {
 	threadId: ThreadTopic
 	locator: string
 	label: string
+	problemTitle: string
+	tone: PlotTone
 	color: string
 	dashed: boolean
 	connected: boolean
@@ -116,24 +124,28 @@ const tickDateTimeFmt = new Intl.DateTimeFormat('en-GB', {
 })
 
 const THREAD_LABELS: Record<ThreadTopic, string> = {
+	noise: 'Noise & house rules',
+	pets: 'Pets & house rules',
+	extension: 'Stay change',
 	internet: 'Internet',
 	heating: 'Heating',
 	access: 'Entry / Lock',
 	conflict: 'Booking overlap',
 	plumbing: 'Plumbing',
 	appliances: 'Appliance',
+	maintenance: 'Maintenance',
 	cleanliness: 'Housekeeping',
 	stay: 'Stay',
 	general: 'Ops',
 }
 
 const THREAD_COLORS = [
-	'#ff8593',
-	'#7be3ff',
-	'#c8b6ff',
-	'#ffc078',
-	'#8ce99a',
-	'#ffd43b',
+	'#c86d68',
+	'#4a88b5',
+	'#7e74b8',
+	'#c9884a',
+	'#4c967b',
+	'#b58c42',
 ] as const
 
 const STOP_WORDS = new Set([
@@ -201,11 +213,23 @@ function inferThreadTopic(event: RawTimelineEvent): ThreadTopic {
 		return 'conflict'
 	}
 
+	if (/(lärm|laerm|ruhestörung|polizei|police|noise|loud|party|nachbar|neighbours?|neighbors?|beschwerde|hausordnung|quiet hours|respect the house rules|course.*respect)/.test(combined)) {
+		return 'noise'
+	}
+
+	if (/(hund|dog|pet|haustier|katze)/.test(combined) && event.kind !== 'reservation') {
+		return 'pets'
+	}
+
 	if (event.kind === 'reservation') {
 		return 'stay'
 	}
 
-	if (/(thank you for booking|check-in from|check-in details|check-out until|we arrived|travel cot|welcome |self check-in|late arrival|parking|parcheggio|lettino|hund|dog|pet|keys at the kiosk)/.test(detailLower)) {
+	if (/(one more week|stay longer|longer stay|extend.*stay|verlängern|early check-in|come earlier|check in earlier|earlier arrival)/.test(combined)) {
+		return 'extension'
+	}
+
+	if (/(thank you for booking|check-in from|check-in details|check-out until|we arrived|travel cot|welcome |self check-in|late arrival|parking|parcheggio|lettino|keys at the kiosk)/.test(detailLower)) {
 		return 'stay'
 	}
 
@@ -217,7 +241,7 @@ function inferThreadTopic(event: RawTimelineEvent): ThreadTopic {
 		return 'internet'
 	}
 
-	if (/(heating|heizung|boiler|gastherme|vaillant|f\.?28|radiator|heater|hot water|warmwasser|cold|15 degrees|thermostat|compensation)/.test(combined)) {
+	if (/(heating|heizung|boiler|gastherme|vaillant|f\.?28|radiator|heater|hot water|warmwasser|cold shower|15 degrees|thermostat|compensation)/.test(combined)) {
 		return 'heating'
 	}
 
@@ -229,11 +253,65 @@ function inferThreadTopic(event: RawTimelineEvent): ThreadTopic {
 		return 'appliances'
 	}
 
-	if (/(mould|mold|dehumidifier|bed ?bug|bites|mattress|clean|dirty|towel|linen|sheet|trash|noise|loud|party|stain|housekeep)/.test(combined)) {
+	if (/(terrace|balcony|furniture|store terrace)/.test(combined) || event.kind === 'repair') {
+		return 'maintenance'
+	}
+
+	if (/(mould|mold|dehumidifier|bed ?bug|bites|mattress|clean|dirty|towel|linen|sheet|trash|stain|housekeep)/.test(combined)) {
 		return 'cleanliness'
 	}
 
 	return 'general'
+}
+
+function cleanEventHeadline(raw: string): string {
+	return raw
+		.replace(/^UNREAD\s+/i, '')
+		.replace(/^Gmail:\s*/i, '')
+		.replace(/^(Guest message|Support reply):\s*/i, '')
+		.trim()
+}
+
+function resolveThreadProblemTitle(
+	threadId: ThreadTopic,
+	allEvents: AnnotatedPlotEvent[],
+	tone: PlotTone,
+): string {
+	if (threadId === 'conflict') return 'Double booking overlap'
+	if (threadId === 'stay') {
+		const bookingSit = allEvents.find(ev => ev.situationTitle && /(booking|arrival|car|studio|stay|week|earlier|italian)/i.test(ev.situationTitle))
+		if (bookingSit?.situationTitle && tone !== 'completed-older') return bookingSit.situationTitle
+		return 'Stay & check-in'
+	}
+	const taggedNonBooking = allEvents.find(ev => ev.situationTitle && ev.kind !== 'reservation')
+	if (taggedNonBooking?.situationTitle) {
+		const titleLower = taggedNonBooking.situationTitle.toLowerCase()
+		const topicMatchesSituation =
+			(threadId === 'noise' && /(police|noise|neighbour|neighbor|party|quiet)/.test(titleLower))
+			|| (threadId === 'pets' && /(dog|pet|hund)/.test(titleLower))
+			|| (threadId === 'extension' && /(week|longer|earlier|extend)/.test(titleLower))
+			|| (threadId === 'heating' && /(heat|cold|shower|boiler|saturday)/.test(titleLower))
+			|| (threadId === 'internet' && /(internet|wi-?fi|call)/.test(titleLower))
+			|| (threadId === 'plumbing' && /(shower|drain|leak|water|cold)/.test(titleLower))
+			|| (threadId === 'cleanliness' && /(mould|mold|bites|bed|clean)/.test(titleLower))
+			|| (threadId === 'access' && /(arrival|lock|door|code|key)/.test(titleLower))
+			|| threadId === 'general'
+		if (topicMatchesSituation) return taggedNonBooking.situationTitle
+	}
+	const priorityEvent =
+		allEvents.find(ev => ev.tone === 'critical')
+		?? allEvents.find(ev => ev.kind === 'repair')
+		?? allEvents.find(ev => ev.resolvedChannel === 'gmail')
+		?? allEvents[allEvents.length - 1]
+	if (priorityEvent) {
+		const cleaned = cleanEventHeadline(priorityEvent.title)
+		if (cleaned && !/^(Guest message|Support reply|Reservation created)$/i.test(cleaned)) {
+			return cleaned
+		}
+		if (priorityEvent.situationTitle) return priorityEvent.situationTitle
+		if (priorityEvent.snap) return priorityEvent.snap
+	}
+	return THREAD_LABELS[threadId]
 }
 
 function shortenUnitLabel(unitName: string): string {
@@ -340,6 +418,8 @@ function deriveSnap(event: RawTimelineEvent): string {
 	const combined = `${event.title} ${event.detail}`.toLowerCase()
 
 	if (/double booking|overlap/.test(combined)) return 'Double booking'
+	if (/lärmbeschwerde|ruhestörung|polizei|noise complaint/.test(combined)) return 'Noise complaint'
+	if (/store terrace|terrace furniture/.test(combined)) return 'Terrace storage'
 	if (/türcode|door code|haustür/.test(combined)) return 'New doorcode'
 	if (/smart lock.*battery|battery.*low/.test(combined)) return 'Lock battery'
 	if (/change smart lock batteries/.test(combined)) return 'Lock serviced'
@@ -515,10 +595,10 @@ function resolveDominantTone(events: AnnotatedPlotEvent[]): PlotTone {
 
 export function toneLabel(tone: PlotTone): string {
 	switch (tone) {
-		case 'critical': return 'Urgent'
-		case 'assigned': return 'Ongoing'
-		case 'completed-latest': return 'Latest'
-		case 'completed-older': return 'Earlier'
+		case 'critical': return 'Critical'
+		case 'assigned': return 'Pending'
+		case 'completed-latest': return 'Accomplished'
+		case 'completed-older': return 'Completed'
 	}
 }
 
@@ -695,6 +775,7 @@ export function buildTimelinePlot(
 			locator: highlightedEvent.locator,
 			dominantTone,
 			primaryChannel: highlightedEvent.resolvedChannel,
+			primarySourceLabel: highlightedEvent.resolvedSourceLabel,
 			events: draft.events,
 			primarySnap: highlightedEvent.snap,
 			timeLabel: localTimeFmt.format(dateObj),
@@ -733,6 +814,8 @@ export function buildTimelinePlot(
 	for (const [threadId, group] of byThread.entries()) {
 		const allEvents = group.flatMap(p => p.events)
 		const locator = chooseThreadLocator(allEvents, unitShort, defaultFloor, threadId)
+		const tone = resolveDominantTone(allEvents)
+		const problemTitle = resolveThreadProblemTitle(threadId, allEvents, tone)
 		const connected = group.length >= 2
 		const color = THREAD_COLORS[colorCursor % THREAD_COLORS.length]
 		const dashed = connected && threadId === 'stay'
@@ -741,16 +824,19 @@ export function buildTimelinePlot(
 			threadLines.push({
 				threadId,
 				threadLabel: group[0].threadLabel,
+				problemTitle,
 				locator,
 				color,
 				dashed,
-				tone: resolveDominantTone(allEvents),
+				tone,
 				pointIds: group.map(p => p.id),
 			})
 			threadLegend.push({
 				threadId,
 				locator,
 				label: group[0].threadLabel,
+				problemTitle,
+				tone,
 				color,
 				dashed,
 				connected: true,
@@ -760,7 +846,9 @@ export function buildTimelinePlot(
 				threadId,
 				locator,
 				label: group[0].threadLabel,
-				color: 'rgba(253, 253, 253, 0.72)',
+				problemTitle,
+				tone,
+				color: 'rgba(17, 28, 46, 0.36)',
 				dashed: false,
 				connected: false,
 			})

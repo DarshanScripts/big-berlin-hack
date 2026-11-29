@@ -36,7 +36,7 @@ export type HomeActivityState = 'idle' | 'signaling' | 'working' | 'resolved' | 
 
 export const BAY_W = 2.35
 export const SHELF_D = 1.02
-export const TIER_H = 1.06
+export const TIER_H = 1.13
 export const SHELF_T = 0.034
 export const TIER_LEVELS = [0.14, 0.14 + TIER_H, 0.14 + TIER_H * 2, 0.14 + TIER_H * 3] as const
 
@@ -195,6 +195,24 @@ export const SHELF_HOMES: readonly ShelfHomeSpec[] = [
 			{ label: 'Luggage drop', reply: 'Locker open', kind: 'routine' },
 			{ label: 'Extra pillows', reply: 'Added', kind: 'routine' },
 			{ label: 'Checkout 11:00', reply: 'Confirmed', kind: 'routine' },
+		],
+	},
+	{
+		id: 'gardenCabin',
+		name: 'Prater Garden Cabin',
+		city: 'Vienna',
+		kind: 'microCabin',
+		bay: 1,
+		tier: 2,
+		u: BAY_W + 0.62,
+		v: 0.25,
+		w: W2,
+		perch: { u: BAY_W + 0.84, v: 0.38, w: W2 + 0.032 },
+		touchTarget: { u: BAY_W + 1.03, v: 0.38, w: W2 + 0.12 },
+		signalAnchor: { u: BAY_W + 1.13, v: 0.42, w: W2 + 0.38 },
+		signals: [
+			{ label: 'Garden gate', reply: 'Guide sent', kind: 'routine' },
+			{ label: 'Heating timer', reply: 'Steps sent', kind: 'routine' },
 		],
 	},
 ]

@@ -220,6 +220,7 @@ except Exception:
 }
 
 if [[ "$operation" == stop ]]; then
+	stop_service staff-worker
 	stop_service worker
 	stop_service web
 	stop_service api
@@ -240,6 +241,7 @@ case "$mode" in
 esac
 
 if [[ "$operation" == restart ]]; then
+	stop_service staff-worker
 	stop_service worker
 	stop_service web
 	stop_service api
@@ -301,6 +303,7 @@ start_service() {
 cleanup_start() {
 	local result=$?
 	if (( result != 0 )); then
+		stop_service staff-worker || true
 		stop_service worker || true
 		stop_service web || true
 		stop_service api || true
@@ -309,21 +312,21 @@ cleanup_start() {
 trap cleanup_start EXIT
 
 start_worker() {
-	local dir="$root/integrations/phone-agent" pid identity attempt
+	local name="$1" staff_voice="$2" dir="$root/integrations/phone-agent" pid identity attempt
 	[[ -f "$dir/pyproject.toml" ]] || return 0
 	[[ -x "$dir/.venv/bin/python" ]] || (cd "$dir" && uv sync --python 3.12 --locked)
 	[[ -x "$dir/.venv/bin/python" ]] || return 0
 	(
 		exec 9>&-
 		cd "$dir"
-		exec setsid .venv/bin/python -m phone_agent.worker start --drain-timeout 0
-	) </dev/null >"$runtime/worker.log" 2>&1 &
+		exec setsid env ARBIO_STAFF_VOICE_WORKER="$staff_voice" .venv/bin/python -m phone_agent.worker start --drain-timeout 0
+	) </dev/null >"$runtime/$name.log" 2>&1 &
 	pid=$!
-	for (( attempt=0; attempt<60; attempt++ )); do
+	for (( attempt=0; attempt<120; attempt++ )); do
 		if identity="$(process_identity "$pid")"; then
-			printf '%s %s\n' "$pid" "$identity" >"$runtime/worker.pid"
-			if grep -q 'registered worker' "$runtime/worker.log" 2>/dev/null && running worker; then
-				printf 'Started LiveKit phone-agent worker.\n'
+			printf '%s %s\n' "$pid" "$identity" >"$runtime/$name.pid"
+			if grep -q 'registered worker' "$runtime/$name.log" 2>/dev/null && running "$name"; then
+				printf 'Started LiveKit %s.\n' "$name"
 				return 0
 			fi
 		elif ! kill -0 "$pid" 2>/dev/null; then
@@ -331,7 +334,7 @@ start_worker() {
 		fi
 		sleep .2
 	done
-	printf 'LiveKit worker did not register yet; see %s/worker.log\n' "$runtime" >&2
+	printf 'LiveKit %s did not register yet; see %s/%s.log\n' "$name" "$runtime" "$name" >&2
 	return 0
 }
 
@@ -348,7 +351,8 @@ if [[ "$mode" == live ]]; then
 	fi
 	start_service api "$root/server" "$api_url/openapi.json" env "${api_env[@]}" \
 		.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-	start_worker
+	start_worker worker 0
+	start_worker staff-worker 1
 else
 	vite_args+=(--mode fixtures)
 fi

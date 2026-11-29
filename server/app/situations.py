@@ -33,6 +33,12 @@ class SituationRow(Payload):
     ongoingCount: int = 0
 
 
+class RelatedSituation(Payload):
+    id: str
+    title: str
+    cluster: Cluster
+
+
 class HistoryEvent(Payload):
     id: str
     kind: Literal["case", "message", "call", "transcript", "repair", "update", "suggestion", "reservation"]
@@ -43,6 +49,8 @@ class HistoryEvent(Payload):
     sourceLabel: str | None = None
     state: EventState | None = None
     snap: str | None = None
+    situationId: str | None = None
+    situationTitle: str | None = None
 
 
 class Situation(SituationRow):
@@ -51,6 +59,7 @@ class Situation(SituationRow):
     urgency: Urgency
     briefSource: Literal["llm", "derived"]
     liveCaseIds: list[str]
+    relatedSituations: list[RelatedSituation] = []
     events: list[HistoryEvent]
 
 
@@ -253,7 +262,7 @@ def _collect_live_case_events(db, org: str, reservations: list[str], unit_ids: l
     return live_case_ids, live_events, work_items, active_call
 
 
-def _load_situation_bundle(org: str, situation_id: str, team: str | None = None):
+def _load_situation_detail(org: str, situation_id: str, team: str | None = None, include_unit_siblings: bool = False):
     with transaction() as db:
         row = db.execute(
             "SELECT id,effective_at,data FROM source_records WHERE org=? AND kind='situation' AND id=?",
@@ -262,6 +271,40 @@ def _load_situation_bundle(org: str, situation_id: str, team: str | None = None)
         if not row:
             return None
         item = json.loads(row["data"])
+        target_unit_ids = set(item.get("unitIds") or [])
+        all_sit_rows = db.execute(
+            "SELECT id,effective_at,data FROM source_records WHERE org=? AND kind='situation' ORDER BY id",
+            (org,),
+        ).fetchall()
+        sibling_entries: list[tuple] = []
+        related_situations: list[RelatedSituation] = []
+        res_to_sit: dict[str, tuple[str, str]] = {}
+        for srow in all_sit_rows:
+            sdata = json.loads(srow["data"])
+            sunits = set(sdata.get("unitIds") or [])
+            if srow["id"] == situation_id or (target_unit_ids and (target_unit_ids & sunits)):
+                sibling_entries.append((srow, sdata))
+                related_situations.append(RelatedSituation(
+                    id=srow["id"],
+                    title=sdata["title"],
+                    cluster=sdata.get("cluster") or classify_cluster(sdata["title"]),
+                ))
+                for rid in sdata.get("reservations") or []:
+                    res_to_sit.setdefault(rid, (srow["id"], sdata["title"]))
+
+        if include_unit_siblings and sibling_entries:
+            reservations = list(dict.fromkeys(
+                rid for _srow, sdata in sibling_entries for rid in (sdata.get("reservations") or [])
+            ))
+            unit_ids = list(dict.fromkeys(
+                uid for _srow, sdata in sibling_entries for uid in (sdata.get("unitIds") or [])
+            ))
+            merged_snapshot = max(srow["effective_at"] for srow, _sdata in sibling_entries)
+        else:
+            reservations = list(item["reservations"])
+            unit_ids = list(item["unitIds"])
+            merged_snapshot = row["effective_at"]
+
         records = db.execute(
             """SELECT kind,id,effective_at,data FROM source_records
                WHERE org=? AND (
@@ -275,39 +318,50 @@ def _load_situation_bundle(org: str, situation_id: str, team: str | None = None)
                        WHERE e.value IN (SELECT value FROM json_each(?))
                  ))
                ) ORDER BY effective_at,id""",
-            (org, json.dumps(item["reservations"]), json.dumps(item["unitIds"]),
-             json.dumps(item["reservations"]), json.dumps(item["unitIds"]),
-             json.dumps(item["unitIds"]), json.dumps(item["unitIds"])),
+            (org, json.dumps(reservations), json.dumps(unit_ids),
+             json.dumps(reservations), json.dumps(unit_ids),
+             json.dumps(unit_ids), json.dumps(unit_ids)),
         ).fetchall()
         equipment_rows = db.execute(
             "SELECT data FROM source_records WHERE org=? AND kind='equipment' AND unit IN (SELECT value FROM json_each(?))",
-            (org, json.dumps(item["unitIds"])),
+            (org, json.dumps(unit_ids)),
         ).fetchall()
         live_case_ids, live_events, work_items, active_call = _collect_live_case_events(
-            db, org, item["reservations"], item["unitIds"], team
+            db, org, reservations, unit_ids, team
         )
     equipment = [json.loads(r["data"]) for r in equipment_rows]
     raw_events: list[dict] = []
+    seen_event_ids: set[str] = set()
     for record in records:
         data = json.loads(record["data"])
         rkind = record["kind"]
         if rkind == "message":
+            ev_id = record["id"]
+            if ev_id in seen_event_ids:
+                continue
+            seen_event_ids.add(ev_id)
             raw_channel = data.get("channel") or "chat"
             title = "Guest message" if data["direction"] == "inbound" else "Support reply"
             detail = data.get("text") or "Recorded conversation activity"
             channel = normalize_channel(raw_channel, "message")
             s_label = source_label(raw_channel, "message")
+            sid_tag, stitle_tag = res_to_sit.get(data.get("reservation") or "", (situation_id, item["title"]))
             raw_events.append({
-                "id": record["id"], "kind": "message", "timestamp": record["effective_at"],
+                "id": ev_id, "kind": "message", "timestamp": record["effective_at"],
                 "title": title, "detail": detail, "channel": channel, "sourceLabel": s_label,
+                "situationId": sid_tag, "situationTitle": stitle_tag,
             })
         elif rkind == "email":
+            ev_id = f"email-{record['id']}"
+            if ev_id in seen_event_ids:
+                continue
+            seen_event_ids.add(ev_id)
             subj = data.get("subject") or "Operations email"
             sender = data.get("fromName") or "External sender"
             body = data.get("body") or ""
             is_unread = not data.get("read", False)
             raw_events.append({
-                "id": f"email-{record['id']}",
+                "id": ev_id,
                 "kind": "message",
                 "timestamp": record["effective_at"],
                 "title": f"{'UNREAD ' if is_unread else ''}Gmail: {subj}",
@@ -317,44 +371,72 @@ def _load_situation_bundle(org: str, situation_id: str, team: str | None = None)
                 "state": "critical" if is_unread else "assigned",
             })
         elif rkind == "reservation":
+            ev_id = record["id"]
+            if ev_id in seen_event_ids:
+                continue
+            seen_event_ids.add(ev_id)
             title = "Reservation created"
             detail = " · ".join(filter(None, [data.get("listing"), data.get("channel"), data.get("guestName")]))
+            sid_tag, stitle_tag = res_to_sit.get(ev_id, (situation_id, item["title"]))
             raw_events.append({
-                "id": record["id"], "kind": "reservation", "timestamp": record["effective_at"],
+                "id": ev_id, "kind": "reservation", "timestamp": record["effective_at"],
                 "title": title, "detail": detail, "channel": "reservation",
                 "sourceLabel": data.get("channel") or "Reservation",
+                "situationId": sid_tag, "situationTitle": stitle_tag,
             })
         elif rkind == "conflict":
+            ev_id = record["id"]
+            if ev_id in seen_event_ids:
+                continue
+            seen_event_ids.add(ev_id)
             raw_events.append({
-                "id": record["id"], "kind": "reservation", "timestamp": record["effective_at"],
+                "id": ev_id, "kind": "reservation", "timestamp": record["effective_at"],
                 "title": "Double booking overlap",
                 "detail": data.get("summary") or "Overlapping paid reservations detected.",
                 "channel": "reservation", "sourceLabel": "Booking conflict", "state": "critical",
             })
         elif rkind == "smart_lock":
+            ev_id = f"lock-{record['id']}"
+            if ev_id in seen_event_ids:
+                continue
             bat = data.get("batteryLevel")
             if bat is not None and bat <= 15:
+                seen_event_ids.add(ev_id)
                 raw_events.append({
-                    "id": f"lock-{record['id']}", "kind": "repair", "timestamp": record["effective_at"],
+                    "id": ev_id, "kind": "repair", "timestamp": record["effective_at"],
                     "title": f"Smart lock battery low ({bat}%)",
                     "detail": f"{data.get('name', 'Smart lock')} ({data.get('provider')}) reported {bat}% battery ({data.get('lockState')}).",
                     "channel": "update", "sourceLabel": "Smart lock", "state": "critical",
                 })
         else:
+            ev_id = record["id"]
+            if ev_id in seen_event_ids:
+                continue
+            seen_event_ids.add(ev_id)
             title = data.get("name") or "Maintenance ticket"
             is_open = data.get("status") == "not_started"
             parts = [data.get("statusName") or ("Open maintenance job" if is_open else "Finished maintenance job")]
             if data.get("notes"):
                 parts.append(data["notes"])
             raw_events.append({
-                "id": record["id"], "kind": "repair", "timestamp": record["effective_at"],
+                "id": ev_id, "kind": "repair", "timestamp": record["effective_at"],
                 "title": title, "detail": " — ".join(parts),
                 "channel": "repair", "sourceLabel": "Maintenance",
                 "state": "critical" if is_open else "completed",
             })
-    raw_events.extend(live_events)
+    for lev in live_events:
+        if lev["id"] not in seen_event_ids:
+            seen_event_ids.add(lev["id"])
+            raw_events.append(lev)
     raw_events.sort(key=lambda ev: str(ev["timestamp"]))
-    return row, item, raw_events, equipment, live_case_ids, work_items, active_call
+    return row, item, raw_events, equipment, live_case_ids, work_items, active_call, related_situations, merged_snapshot
+
+
+def _load_situation_bundle(org: str, situation_id: str, team: str | None = None):
+    detail = _load_situation_detail(org, situation_id, team, include_unit_siblings=False)
+    if not detail:
+        return None
+    return detail[:7]
 
 
 async def warm_all_apartments():
@@ -750,15 +832,21 @@ def situation_router(staff, same_origin):
         return result
 
     @router.get("/situations/{situation_id}", response_model=Situation)
-    async def get_situation(situation_id: str, user=Depends(staff)):
-        bundle = _load_situation_bundle(user["org"], situation_id, user["team"])
-        if not bundle:
+    async def get_situation(
+        situation_id: str,
+        scope: Literal["situation", "unit"] = "situation",
+        user=Depends(staff),
+    ):
+        include_siblings = scope == "unit"
+        detail = _load_situation_detail(user["org"], situation_id, user["team"], include_unit_siblings=include_siblings)
+        if not detail:
             raise Problem(404, "situation_missing", "Scenario not found.")
-        row, item, raw_events, equipment, live_case_ids, work_items, active_call = bundle
+        row, item, raw_events, equipment, live_case_ids, work_items, active_call, related_situations, merged_snapshot = detail
 
+        scope_prefix = "unit-situation" if include_siblings else "situation"
         intel = await asyncio.to_thread(
             synthesize_timeline_intelligence,
-            scope_key=f"situation:{user['org']}:{situation_id}",
+            scope_key=f"{scope_prefix}:{user['org']}:{situation_id}",
             title=item["title"],
             events=raw_events,
             work_items=work_items,
@@ -779,18 +867,24 @@ def situation_router(staff, same_origin):
                 sourceLabel=ev.get("sourceLabel"),
                 state=intel_events.get(ev["id"], {}).get("state") or ev.get("state"),
                 snap=intel_events.get(ev["id"], {}).get("snap"),
+                situationId=ev.get("situationId"),
+                situationTitle=ev.get("situationTitle"),
             )
             for ev in raw_events
         ]
 
         base = summary(row, item, len(live_case_ids))
+        base_dump = base.model_dump()
+        if include_siblings:
+            base_dump["snapshotAt"] = merged_snapshot
         return Situation(
-            **base.model_dump(),
+            **base_dump,
             brief=intel["brief"],
             nextAction=intel["nextAction"],
             urgency=intel["urgency"],
             briefSource=intel["source"],
             liveCaseIds=live_case_ids,
+            relatedSituations=related_situations,
             events=events,
         )
 

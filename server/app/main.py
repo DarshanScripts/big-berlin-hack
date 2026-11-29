@@ -16,8 +16,11 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
+import httpx
+import jwt
 
 from . import contracts as c, outreach
+from .citation_sources import evidence_document, relevant_passage, source_text
 from .case_context import build_case_context
 from .intelligence import (
     Channel,
@@ -385,6 +388,16 @@ def list_cases(status: c.Status | None = None, ownerTeam: str | None = None,
 def get_ops_case(case_id: str, user=Depends(staff)):
     with transaction() as db:
         return case_record(db, case_id, user)[1]
+
+
+@app.get("/api/ops/cases/{case_id}/evidence/{evidence_id}/source")
+def get_evidence_source(case_id: str, evidence_id: str, user=Depends(staff)):
+    with transaction() as db:
+        row, snapshot = case_record(db, case_id, user)
+        evidence = next((item for item in snapshot["evidence"] if item["evidenceId"] == evidence_id), None)
+        if evidence is None:
+            raise Problem(404, "evidence_missing", "Evidence not found.")
+        return evidence_document(db, row["org"], evidence)
 
 
 @app.get("/api/ops/cases/{case_id}/context", response_model=c.CallerContextSummary)
@@ -1113,11 +1126,18 @@ class AgentChatRequest(c.Payload):
     attachments: list[AgentChatAttachment] = Field(default_factory=list, max_length=3)
 
 
+class CitationDocument(c.Payload):
+    text: str
+    passages: list[str]
+    excerptOnly: bool
+
+
 class AgentCitation(c.Payload):
     id: str
     sourceType: str
     label: str
     excerpt: str
+    document: CitationDocument | None = None
 
 
 class AgentChatResponse(c.Payload):
@@ -1157,9 +1177,101 @@ class OpsMetricsResponse(c.Payload):
     outreachAuditCount: int = 0
 
 
+class StaffVoiceScope(c.Payload):
+    scopeType: Literal["case", "situation", "global"] = "global"
+    scopeId: str | None = None
+
+
+@app.post("/api/ops/agent/voice-session")
+async def start_staff_voice(body: StaffVoiceScope, request: Request, user=Depends(staff)):
+    from .voice.livekit_bridge import LiveKitSipBridge
+
+    same_origin(request)
+    bridge = LiveKitSipBridge()
+    if not bridge.has_room_api or not settings.voice_service_token:
+        raise Problem(503, "voice_unavailable", "Staff voice is unavailable.")
+    with transaction() as db:
+        if body.scopeType == "case":
+            case_record(db, body.scopeId, user)
+        elif body.scopeType == "situation" and not db.execute(
+            "SELECT 1 FROM source_records WHERE org=? AND kind='situation' AND id=?",
+            (user["org"], body.scopeId),
+        ).fetchone():
+            raise Problem(404, "situation_missing", "Situation not found.")
+
+    room = "arbio-staff-" + new_id()
+    participant = "staff-" + new_id()
+    issued = now()
+    grant = jwt.encode({
+        "sub": user["id"], "aud": "arbio-staff-voice", "exp": issued + timedelta(minutes=30),
+        **body.model_dump(),
+    }, settings.voice_service_token, algorithm="HS256")
+    try:
+        await bridge.dispatch_staff_voice(room, participant, grant)
+    except httpx.HTTPError:
+        raise Problem(503, "voice_dispatch", "Could not connect to the voice agent. Try again.") from None
+    token = jwt.encode({
+        "iss": settings.livekit_api_key, "sub": participant, "nbf": issued - timedelta(seconds=5),
+        "exp": issued + timedelta(minutes=30), "video": {
+            "room": room, "roomJoin": True, "canSubscribe": True, "canPublish": True,
+            "canPublishSources": ["microphone"], "canPublishData": False,
+        },
+    }, settings.livekit_api_secret, algorithm="HS256")
+    return {"url": settings.livekit_url, "token": token}
+
+
+class StaffVoiceTurn(c.Payload):
+    grant: str = Field(max_length=4096)
+    message: c.Text
+    history: list[AgentChatTurn] = Field(default_factory=list, max_length=6)
+
+
+@app.post("/api/ops/agent/transcribe")
+async def ops_agent_transcribe(request: Request, user=Depends(staff)):
+    from .voice.gradium_adapter import GradiumSpeechAdapter
+
+    same_origin(request)
+    speech = GradiumSpeechAdapter()
+    if not speech.is_configured:
+        raise Problem(503, "transcription_unavailable", "Recording transcription is not configured. Type a question instead.")
+    audio = bytearray()
+    async for chunk in request.stream():
+        if len(audio) + len(chunk) > 26 * 16000 * 2:
+            raise Problem(413, "recording_too_long", "Record up to 25 seconds at a time.")
+        audio.extend(chunk)
+    if not audio or len(audio) % 2:
+        raise Problem(422, "invalid_audio", "The recording did not contain readable audio.")
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+    queue.put_nowait(bytes(audio))
+    queue.put_nowait(None)
+    segments: list[str] = []
+    interim = ""
+
+    async def on_segment(text: str, final: bool):
+        nonlocal interim
+        if final:
+            segments.append(text)
+            interim = ""
+        else:
+            interim = text
+
+    try:
+        await asyncio.wait_for(speech.run_stt_stream(queue, on_segment), timeout=20)
+    except TimeoutError:
+        raise Problem(503, "transcription_timeout", "Transcription timed out. Try a shorter recording.") from None
+    text = " ".join(part for part in [*segments, interim] if part).strip()
+    if not text:
+        raise Problem(422, "no_transcript", "No speech was transcribed. Try again or type a question.")
+    return {"text": text}
+
+
 @app.post("/api/ops/agent/chat", response_model=AgentChatResponse)
 async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(staff)):
     same_origin(request)
+    return await answer_staff_chat(body, user, stream_reply="application/x-ndjson" in request.headers.get("accept", ""))
+
+
+async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply: bool = False):
     attachments = []
     byte_count = 0
     for attachment in body.attachments:
@@ -1218,14 +1330,18 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 "SELECT id, data FROM events WHERE case_id=? AND type='transcript.segment' ORDER BY seq",
                 (body.scopeId,),
             ).fetchall()
-            for srow in seg_rows[-16:]:
-                sd = json.loads(srow["data"])
+            transcript_rows = [(srow["id"], json.loads(srow["data"])) for srow in seg_rows]
+            transcript_text = "\n\n".join(
+                f"{segment.get('speaker', 'caller')}: {segment['text']}"
+                for _, segment in transcript_rows if segment.get("isFinal") and segment.get("text")
+            )
+            for segment_id, sd in transcript_rows[-16:]:
                 if sd.get("isFinal") and sd.get("text"):
                     context_records.append({
-                        "id": f"tr-{srow['id'][:8]}",
+                        "id": f"tr-{segment_id[:8]}",
                         "sourceType": "transcript",
                         "label": f"Call transcript ({sd.get('speaker', 'caller')})",
-                        "excerpt": sd["text"],
+                        "excerpt": sd["text"], "sourceText": transcript_text,
                     })
             for ev in snap.get("evidence", [])[-10:]:
                 context_records.append({
@@ -1233,13 +1349,14 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                     "sourceType": ev["sourceType"],
                     "label": ev["sourceRecordId"],
                     "excerpt": ev["excerpt"],
+                    "document": evidence_document(db, user["org"], ev, excerpt_limit=240),
                 })
             for msg in snap.get("messages", [])[-8:]:
                 context_records.append({
                     "id": f"msg-{msg['messageId'][:8]}",
                     "sourceType": "message",
                     "label": "Guest" if msg["direction"] == "inbound" else "Support",
-                    "excerpt": msg["text"],
+                    "excerpt": msg["text"], "sourceText": msg["text"],
                 })
             contact_rows = db.execute(
                 "SELECT id, email, phone FROM cases_contacts WHERE org=? AND reservation=?",
@@ -1287,13 +1404,13 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
             for r in list(high_rows) + list(equip_rows):
                 d = json.loads(r["data"])
                 if r["kind"] == "email":
-                    excerpt = f"{'UNREAD ' if not d.get('read') else ''}From {d.get('fromName')}: {d.get('subject')} — {d.get('body', '')[:260]}"
-                    context_records.append({"id": f"email-{r['id']}", "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt})
+                    excerpt = d.get("body") or d.get("subject") or ""
+                    context_records.append({"id": f"email-{r['id']}", "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt, "sourceText": source_text(d)})
                 elif r["kind"] == "smart_lock":
                     excerpt = f"Lock {d.get('name')} ({d.get('provider')}): battery={d.get('batteryLevel')}%, state={d.get('lockState')}, status={d.get('status')}"
-                    context_records.append({"id": f"lock-{r['id']}", "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt})
+                    context_records.append({"id": f"lock-{r['id']}", "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt, "sourceText": source_text(d)})
                 elif r["kind"] == "conflict":
-                    context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", "")})
+                    context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", ""), "sourceText": source_text(d)})
                 elif r["kind"] == "units":
                     meta = ", ".join(filter(None, [
                         f"maxOccupancy={d.get('maxOccupancy')}" if d.get("maxOccupancy") is not None else None,
@@ -1302,11 +1419,11 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                     ]))
                     notes_text = " · ".join(filter(None, [meta, d.get("notes") or ""]))
                     if notes_text:
-                        context_records.append({"id": f"unit-{r['id']}", "sourceType": "unit_notes", "label": d.get("name") or "Unit notes", "excerpt": notes_text[:400]})
+                        context_records.append({"id": f"unit-{r['id']}", "sourceType": "unit_notes", "label": d.get("name") or "Unit notes", "excerpt": notes_text[:400], "sourceText": source_text(d)})
                 else:
                     excerpt = " · ".join(str(d[k]) for k in ("name", "brand", "model", "status", "statusNote", "statusName", "notes", "description", "location") if d.get(k))
                     if excerpt:
-                        context_records.append({"id": f"{r['kind']}-{r['id']}", "sourceType": r["kind"], "label": d.get("name") or r["kind"], "excerpt": excerpt})
+                        context_records.append({"id": f"{r['kind']}-{r['id']}", "sourceType": r["kind"], "label": d.get("name") or r["kind"], "excerpt": excerpt, "sourceText": source_text(d)})
 
         scope_hierarchy = list(unit_ids)
         if unit_ids:
@@ -1321,7 +1438,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 if d.get("pmsId") is not None:
                     hierarchy[d["pmsId"]] = (r["id"], d.get("parent"))
                 if r["kind"] == "properties" and d.get("notes"):
-                    prop_notes[r["id"]] = (d.get("name") or d.get("layer") or "Property notes", str(d["notes"])[:320])
+                    prop_notes[r["id"]] = (d.get("name") or d.get("layer") or "Property notes", str(d["notes"]))
             for uid in list(unit_ids):
                 for start, parent in hierarchy.values():
                     if start == uid:
@@ -1332,7 +1449,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                             scope_hierarchy.append(sid)
                             if sid in prop_notes:
                                 plabel, ptext = prop_notes[sid]
-                                context_records.append({"id": f"prop-{sid}", "sourceType": "property_notes", "label": plabel, "excerpt": ptext})
+                                context_records.append({"id": f"prop-{sid}", "sourceType": "property_notes", "label": plabel, "excerpt": ptext, "sourceText": ptext})
                         break
 
         q_lower = body.message.lower()
@@ -1346,7 +1463,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
             for pr in people_rows:
                 pd = json.loads(pr["data"])
                 excerpt = f"{pd.get('name')} ({pd.get('type')}, {pd.get('city') or 'Remote'}) · langs={','.join(pd.get('languages') or [])} · {pd.get('availability') or pd.get('description') or ''}"
-                context_records.append({"id": f"person-{pr['id'][:8]}", "sourceType": "people", "label": pd.get("name") or "Person", "excerpt": excerpt})
+                context_records.append({"id": f"person-{pr['id'][:8]}", "sourceType": "people", "label": pd.get("name") or "Person", "excerpt": excerpt, "sourceText": source_text(pd)})
 
         krows = db.execute(
             "SELECT id, data FROM source_records WHERE org=? AND kind='knowledge' LIMIT 40",
@@ -1365,7 +1482,8 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 "id": f"kn-{kid}",
                 "sourceType": "knowledge",
                 "label": kd.get("title") or kid,
-                "excerpt": (kd.get("summary") or kd.get("body") or "")[:300],
+                "excerpt": relevant_passage(source_text(kd), q_tokens),
+                "sourceText": source_text(kd),
             })
 
         if q_tokens:
@@ -1388,12 +1506,13 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                     continue
                 xd = json.loads(raw_data)
                 label = xd.get("subject") or xd.get("name") or xkind
-                snippet = xd.get("summary") or xd.get("notes") or xd.get("body") or raw_data
+                snippet = xd.get("summary") or xd.get("notes") or xd.get("body") or source_text(xd)
                 context_records.append({
                     "id": rec_id,
                     "sourceType": "gmail" if xkind == "email" else xkind,
                     "label": f"{xkind} · {str(label)[:36]}",
                     "excerpt": str(snippet)[:240],
+                    "sourceText": source_text(xd),
                 })
 
         if reservation_ids:
@@ -1404,7 +1523,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
             for r in mrows:
                 d = json.loads(r["data"])
                 if d.get("text"):
-                    context_records.append({"id": f"msg-{r['id']}", "sourceType": d.get("channel") or "message", "label": d.get("direction", "message"), "excerpt": d["text"]})
+                    context_records.append({"id": f"msg-{r['id']}", "sourceType": d.get("channel") or "message", "label": d.get("direction", "message"), "excerpt": d["text"], "sourceText": d["text"]})
 
     knowledge_hits: list[dict] = []
     if use_ch and scope_hierarchy:
@@ -1417,7 +1536,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                     "id": f"clickhouse-{source_id}",
                     "sourceType": "clickhouse",
                     "label": f"Knowledge · {source_id}",
-                    "excerpt": excerpt[:260],
+                    "excerpt": relevant_passage(excerpt, q_tokens), "sourceText": excerpt,
                 })
         except Exception:
             pass
@@ -1434,7 +1553,7 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
     )
     if attachments:
         options["attachments"] = attachments
-    if "application/x-ndjson" not in request.headers.get("accept", ""):
+    if not stream_reply:
         result = await asyncio.to_thread(answer_employee_rag, **options)
         return AgentChatResponse.model_validate(result)
 
@@ -1701,6 +1820,23 @@ def voice_contact(case_id: str, contact_id: str, orgId: str):
     return {"phone": contact["phone"]}
 
 
+@app.post("/api/internal/voice/staff-chat", response_model=AgentChatResponse, dependencies=[Depends(voice)])
+async def staff_voice_turn(body: StaffVoiceTurn, request: Request):
+    try:
+        claims = jwt.decode(body.grant, settings.voice_service_token, algorithms=["HS256"],
+                            audience="arbio-staff-voice", options={"require": ["exp", "sub"]})
+    except jwt.InvalidTokenError:
+        raise Problem(403, "voice_session_expired", "Staff voice session expired.") from None
+    with transaction() as db:
+        user = db.execute("SELECT * FROM identities WHERE id=? AND role='staff'", (claims["sub"],)).fetchone()
+    if user is None:
+        raise Problem(403, "voice_identity", "Staff identity is unavailable.")
+    chat = AgentChatRequest(
+        scopeType=claims["scopeType"], scopeId=claims["scopeId"], message=body.message, history=body.history,
+    )
+    return await answer_staff_chat(chat, dict(user), stream_reply="application/x-ndjson" in request.headers.get("accept", ""))
+
+
 class EvidenceQuery(c.Payload):
     orgId: str
     query: c.Text
@@ -1751,6 +1887,7 @@ def search_case_evidence(case_id: str, body: EvidenceQuery):
         return fallback(item)
     from datetime import UTC, datetime as dt_cls
 
+    terms = re.findall(r"[^\W_]{3,}", body.query.lower())
     with transaction(write=True) as db:
         _, item = case_record(db, case_id, caller)
         results = []
@@ -1760,10 +1897,12 @@ def search_case_evidence(case_id: str, body: EvidenceQuery):
                 else at.astimezone(UTC) if isinstance(at, dt_cls)
                 else dt_cls.fromisoformat(str(at).replace("Z", "+00:00")).replace(tzinfo=UTC)
             )
+            passage = relevant_passage(excerpt, terms)
             results.append(dict(
-                evidenceId=f"knowledge-{source_id}", sourceType="knowledge", sourceRecordId=source_id,
-                scope="resource", scopeId=scope_id, effectiveAt=aware_at.isoformat(), excerpt=excerpt, visibility="staff",
+                evidenceId=f"knowledge-{source_id}-{digest(passage)[:12]}", sourceType="knowledge", sourceRecordId=source_id,
+                scope="resource", scopeId=scope_id, effectiveAt=aware_at.isoformat(), excerpt=passage, visibility="staff",
             ))
+        results = list({record["evidenceId"]: record for record in results}.values())
         present = {record["evidenceId"] for record in item["evidence"]}
         added = [record for record in results if record["evidenceId"] not in present]
         if added:

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { classifyUnitRegion } from './ops-data'
@@ -6,16 +6,7 @@ import type { PortfolioBuilding, PortfolioUnit, UrgencyRegion } from './ops-data
 
 export type MapCityView = 'Berlin' | 'Vienna' | 'all'
 
-const CITY_CAMERA: Record<MapCityView, { center: [number, number]; zoom: number }> = {
-	Berlin: { center: [52.5175, 13.424], zoom: 12 },
-	Vienna: { center: [48.2108, 16.351], zoom: 13 },
-	all: { center: [50.38, 14.95], zoom: 6 },
-}
-
-const CITY_COORDS: Record<'Berlin' | 'Vienna', [number, number]> = {
-	Berlin: [52.5162, 13.4281],
-	Vienna: [48.2107, 16.3498],
-}
+const ALL_CENTER: [number, number] = [50.45, 14.9]
 
 function escapeHtml(text: string): string {
 	return text
@@ -23,46 +14,6 @@ function escapeHtml(text: string): string {
 		.replace(/</g, '&lt;')
 		.replace(/>/g, '&gt;')
 		.replace(/"/g, '&quot;')
-		.replace(/'/g, '&#39;')
-}
-
-function buildCityHubHtml(
-	city: 'Berlin' | 'Vienna',
-	cityBuildings: PortfolioBuilding[],
-	dimmed: boolean,
-): string {
-	const maxUrg = Math.max(...cityBuildings.map(b => b.urgencyScore), 40)
-	const region = classifyUnitRegion({ urgencyScore: maxUrg })
-	const totalUrg = cityBuildings.reduce((sum, b) => sum + b.urgentCount, 0)
-	const totalOng = cityBuildings.reduce((sum, b) => sum + b.ongoingCount, 0)
-	const totalUnits = cityBuildings.reduce((sum, b) => sum + b.unitCount, 0)
-	const bldgDots = cityBuildings
-		.map(b => `<span class="map-unit-dot" data-region="${classifyUnitRegion(b)}"></span>`)
-		.join('')
-	const pulseHtml = region === 'critical' ? '<span class="map-pin-pulse"></span>' : ''
-
-	return `
-		<div class="map-bldg-pin map-city-hub${dimmed ? ' is-dimmed' : ''}" data-region="${region}">
-			<div class="map-pin-counts">
-				<span class="clu-count-pill is-urgent">${totalUrg}</span>
-				<span class="clu-count-pill is-ongoing">${totalOng}</span>
-			</div>
-			<div class="map-pin-orb-wrap">
-				${pulseHtml}
-				<div class="map-pin-orb" data-region="${region}">
-					<span class="map-hub-count">${cityBuildings.length}</span>
-				</div>
-				<span class="map-pin-tip" data-region="${region}"></span>
-			</div>
-			<div class="map-pin-card">
-				<div class="map-pin-name-row">
-					<span class="map-pin-name">${escapeHtml(city)}</span>
-					<span class="map-unit-dots">${bldgDots}</span>
-				</div>
-				<div class="map-pin-addr">${cityBuildings.length} buildings · ${totalUnits} apartments</div>
-			</div>
-		</div>
-	`
 }
 
 function buildMarkerHtml(
@@ -71,6 +22,7 @@ function buildMarkerHtml(
 	region: UrgencyRegion,
 	dimmed: boolean,
 	selected: boolean,
+	fanSide: 'none' | 'left' | 'right',
 ): string {
 	const dotsHtml = units
 		.map(u => `<span class="map-unit-dot" data-region="${classifyUnitRegion(u)}"></span>`)
@@ -91,17 +43,14 @@ function buildMarkerHtml(
 		: ''
 
 	const pulseHtml = region === 'critical' ? '<span class="map-pin-pulse"></span>' : ''
+	const fanClass = fanSide === 'left' ? ' is-fan-left' : fanSide === 'right' ? ' is-fan-right' : ''
 
 	return `
-		<div class="map-bldg-pin${dimmed ? ' is-dimmed' : ''}${selected ? ' is-selected' : ''}" data-region="${region}">
-			<div class="map-pin-counts">
-				<span class="clu-count-pill is-urgent">${building.urgentCount}</span>
-				<span class="clu-count-pill is-ongoing">${building.ongoingCount}</span>
-			</div>
+		<div class="map-bldg-pin${dimmed ? ' is-dimmed' : ''}${selected ? ' is-selected' : ''}${fanClass}" data-region="${region}">
 			<div class="map-pin-orb-wrap">
 				${pulseHtml}
 				<div class="map-pin-orb" data-region="${region}">
-					<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+					<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 						<path d="M4 21V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14" />
 						<path d="M14 11h4a2 2 0 0 1 2 2v8" />
 						<path d="M2 21h20" />
@@ -115,7 +64,7 @@ function buildMarkerHtml(
 					<span class="map-pin-name">${escapeHtml(building.propertyName)}</span>
 					<span class="map-unit-dots">${dotsHtml}</span>
 				</div>
-				<div class="map-pin-addr">${escapeHtml(building.shortAddress)}</div>
+				<div class="map-pin-addr">${escapeHtml(building.city)} · ${escapeHtml(building.shortAddress)}</div>
 				${alertsHtml}
 			</div>
 		</div>
@@ -125,56 +74,47 @@ function buildMarkerHtml(
 export function BuildingMap({
 	buildings,
 	unitsByBuilding,
-	cityView,
 	highlightRegion,
 	selectedBuildingId,
 	onSelectBuilding,
-	onSelectCity,
 }: {
 	buildings: PortfolioBuilding[]
 	unitsByBuilding: Map<string, PortfolioUnit[]>
-	cityView: MapCityView
 	highlightRegion: UrgencyRegion | null
 	selectedBuildingId: string | null
 	onSelectBuilding: (building: PortfolioBuilding) => void
-	onSelectCity: (city: 'Berlin' | 'Vienna') => void
 }) {
 	const containerRef = useRef<HTMLDivElement>(null)
 	const mapRef = useRef<L.Map | null>(null)
 	const layerRef = useRef<L.LayerGroup | null>(null)
 	const onSelectRef = useRef(onSelectBuilding)
-	const onSelectCityRef = useRef(onSelectCity)
-	const prevCityRef = useRef<MapCityView | null>(null)
+	const fittedRef = useRef(false)
+	const [zoom, setZoom] = useState(5.5)
 
 	useEffect(() => {
 		onSelectRef.current = onSelectBuilding
 	}, [onSelectBuilding])
 
 	useEffect(() => {
-		onSelectCityRef.current = onSelectCity
-	}, [onSelectCity])
-
-	useEffect(() => {
 		const el = containerRef.current
 		if (!el || mapRef.current) return
 
-		const initial = CITY_CAMERA.Berlin
 		const map = L.map(el, {
-			center: initial.center,
-			zoom: initial.zoom,
+			center: ALL_CENTER,
+			zoom: 5.5,
 			zoomControl: false,
 			attributionControl: true,
-			minZoom: 5,
+			minZoom: 4.5,
 			maxZoom: 16,
 			zoomSnap: 0.5,
 		})
 
-		L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+		L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
 			attribution: '&copy; Esri, HERE, Garmin, OpenStreetMap',
 			maxZoom: 16,
 		}).addTo(map)
 
-		L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+		L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
 			maxZoom: 16,
 			pane: 'overlayPane',
 		}).addTo(map)
@@ -182,7 +122,9 @@ export function BuildingMap({
 		const group = L.layerGroup().addTo(map)
 		mapRef.current = map
 		layerRef.current = group
-		prevCityRef.current = 'Berlin'
+
+		const onZoom = () => setZoom(map.getZoom())
+		map.on('zoomend', onZoom)
 
 		const observer = new ResizeObserver(() => {
 			map.invalidateSize({ animate: false })
@@ -190,81 +132,74 @@ export function BuildingMap({
 		observer.observe(el)
 
 		return () => {
+			map.off('zoomend', onZoom)
 			observer.disconnect()
 			map.remove()
 			mapRef.current = null
 			layerRef.current = null
+			fittedRef.current = false
 		}
 	}, [])
 
-	const visibleBuildings = useMemo(() => {
-		if (cityView === 'all') return buildings
-		return buildings.filter(b => b.city === cityView)
-	}, [buildings, cityView])
-
 	useEffect(() => {
 		const map = mapRef.current
-		if (!map) return
-		if (prevCityRef.current === cityView && visibleBuildings.length > 0) return
-		prevCityRef.current = cityView
-
-		if (visibleBuildings.length >= 2) {
-			const bounds = L.latLngBounds(visibleBuildings.map(b => [b.lat, b.lng] as [number, number]))
-			map.flyToBounds(bounds, {
-				paddingTopLeft: [110, 120],
-				paddingBottomRight: [110, 140],
-				maxZoom: cityView === 'all' ? 6.5 : 13,
-				duration: 0.9,
+		if (!map || !buildings.length || fittedRef.current) return
+		fittedRef.current = true
+		if (buildings.length >= 2) {
+			const bounds = L.latLngBounds(buildings.map(b => [b.lat, b.lng] as [number, number]))
+			map.fitBounds(bounds, {
+				paddingTopLeft: [90, 95],
+				paddingBottomRight: [90, 85],
+				maxZoom: 12,
+				animate: false,
 			})
-		} else if (visibleBuildings.length === 1) {
-			const b = visibleBuildings[0]
-			map.flyTo([b.lat, b.lng], 13.5, { duration: 0.85 })
+			setZoom(map.getZoom())
 		} else {
-			const cam = CITY_CAMERA[cityView]
-			map.flyTo(cam.center, cam.zoom, { duration: 0.85 })
+			map.setView([buildings[0].lat, buildings[0].lng], 13, { animate: false })
+			setZoom(13)
 		}
-	}, [cityView, visibleBuildings])
+	}, [buildings])
+
+	const fanSides = useMemo(() => {
+		const map = new Map<string, 'none' | 'left' | 'right'>()
+		if (zoom >= 10) {
+			for (const b of buildings) map.set(b.buildingId, 'none')
+			return map
+		}
+		const byCity = new Map<string, PortfolioBuilding[]>()
+		for (const b of buildings) {
+			const list = byCity.get(b.city) ?? []
+			list.push(b)
+			byCity.set(b.city, list)
+		}
+		for (const list of byCity.values()) {
+			if (list.length <= 1) {
+				if (list[0]) map.set(list[0].buildingId, 'none')
+				continue
+			}
+			const sorted = [...list].sort((a, b) => b.lat - a.lat)
+			sorted.forEach((b, idx) => {
+				map.set(b.buildingId, idx % 2 === 0 ? 'left' : 'right')
+			})
+		}
+		return map
+	}, [buildings, zoom])
 
 	useEffect(() => {
 		const group = layerRef.current
 		if (!group) return
 		group.clearLayers()
 
-		if (cityView === 'all') {
-			for (const city of ['Berlin', 'Vienna'] as const) {
-				const cityBldgs = buildings.filter(b => b.city === city)
-				if (!cityBldgs.length) continue
-				const maxUrg = Math.max(...cityBldgs.map(b => b.urgencyScore), 40)
-				const region = classifyUnitRegion({ urgencyScore: maxUrg })
-				const dimmed = highlightRegion !== null && highlightRegion !== region
-				const icon = L.divIcon({
-					className: 'map-bldg-icon-host',
-					html: buildCityHubHtml(city, cityBldgs, dimmed),
-					iconSize: [0, 0],
-					iconAnchor: [0, 0],
-				})
-				const marker = L.marker(CITY_COORDS[city], {
-					icon,
-					zIndexOffset: region === 'critical' ? 500 : 300,
-					title: `${city} (${cityBldgs.length} buildings)`,
-				})
-				marker.on('click', () => {
-					onSelectCityRef.current(city)
-				})
-				marker.addTo(group)
-			}
-			return
-		}
-
-		for (const building of visibleBuildings) {
+		for (const building of buildings) {
 			const units = unitsByBuilding.get(building.buildingId) ?? []
 			const region = classifyUnitRegion(building)
 			const dimmed = highlightRegion !== null && highlightRegion !== region
 			const selected = selectedBuildingId === building.buildingId
+			const fanSide = fanSides.get(building.buildingId) ?? 'none'
 
 			const icon = L.divIcon({
 				className: 'map-bldg-icon-host',
-				html: buildMarkerHtml(building, units, region, dimmed, selected),
+				html: buildMarkerHtml(building, units, region, dimmed, selected, fanSide),
 				iconSize: [0, 0],
 				iconAnchor: [0, 0],
 			})
@@ -280,24 +215,25 @@ export function BuildingMap({
 			})
 			marker.addTo(group)
 		}
-	}, [buildings, cityView, visibleBuildings, unitsByBuilding, highlightRegion, selectedBuildingId])
+	}, [buildings, unitsByBuilding, highlightRegion, selectedBuildingId, fanSides])
 
 	const handleZoomIn = () => mapRef.current?.zoomIn()
 	const handleZoomOut = () => mapRef.current?.zoomOut()
 	const handleFit = () => {
 		const map = mapRef.current
 		if (!map) return
-		if (visibleBuildings.length >= 2) {
-			const bounds = L.latLngBounds(visibleBuildings.map(b => [b.lat, b.lng] as [number, number]))
+		if (buildings.length >= 2) {
+			const bounds = L.latLngBounds(buildings.map(b => [b.lat, b.lng] as [number, number]))
 			map.flyToBounds(bounds, {
-				paddingTopLeft: [110, 120],
-				paddingBottomRight: [110, 140],
-				maxZoom: cityView === 'all' ? 6.5 : 13,
+				paddingTopLeft: [90, 95],
+				paddingBottomRight: [90, 85],
+				maxZoom: 12,
 				duration: 0.7,
 			})
+		} else if (buildings.length === 1) {
+			map.flyTo([buildings[0].lat, buildings[0].lng], 13, { duration: 0.7 })
 		} else {
-			const cam = CITY_CAMERA[cityView]
-			map.flyTo(cam.center, cam.zoom, { duration: 0.7 })
+			map.flyTo(ALL_CENTER, 5.5, { duration: 0.7 })
 		}
 	}
 
@@ -307,12 +243,12 @@ export function BuildingMap({
 				ref={containerRef}
 				className="map-leaflet-canvas"
 				role="region"
-				aria-label={`Interactive building priority map for ${cityView === 'all' ? 'Berlin and Vienna' : cityView}`}
+				aria-label="Interactive building map showing all properties"
 			/>
 			<div className="map-zoom-dock" aria-label="Map zoom controls">
 				<button type="button" className="map-zoom-btn" onClick={handleZoomIn} aria-label="Zoom in">+</button>
 				<button type="button" className="map-zoom-btn" onClick={handleZoomOut} aria-label="Zoom out">−</button>
-				<button type="button" className="map-zoom-btn map-zoom-fit" onClick={handleFit} aria-label="Recenter map">◎</button>
+				<button type="button" className="map-zoom-btn map-zoom-fit" onClick={handleFit} aria-label="Show all properties">◎</button>
 			</div>
 		</div>
 	)

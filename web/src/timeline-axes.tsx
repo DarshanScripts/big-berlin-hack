@@ -16,66 +16,54 @@ const PLACEHOLDER_X_TICKS = 6
 
 function buildHorizontalBrushPath(x0: number, x1: number, y: number): string {
 	const len = Math.max(40, x1 - x0)
-	const xTip = x1 + Math.min(26, len * 0.032)
+	const xTip = x1 + Math.min(24, len * 0.03)
 	return [
-		`M ${(x0 - 8).toFixed(1)} ${(y + 1.4).toFixed(1)}`,
-		`C ${(x0 + len * 0.09).toFixed(1)} ${(y - 3.6).toFixed(1)}, ${(x0 + len * 0.34).toFixed(1)} ${(y - 3.9).toFixed(1)}, ${(x0 + len * 0.62).toFixed(1)} ${(y - 2.3).toFixed(1)}`,
-		`C ${(x0 + len * 0.82).toFixed(1)} ${(y - 1.2).toFixed(1)}, ${(x1 - len * 0.04).toFixed(1)} ${(y - 1.5).toFixed(1)}, ${xTip.toFixed(1)} ${(y - 0.3).toFixed(1)}`,
-		`C ${(x1 - len * 0.05).toFixed(1)} ${(y + 1.1).toFixed(1)}, ${(x0 + len * 0.78).toFixed(1)} ${(y + 2.4).toFixed(1)}, ${(x0 + len * 0.54).toFixed(1)} ${(y + 2.6).toFixed(1)}`,
-		`C ${(x0 + len * 0.28).toFixed(1)} ${(y + 2.8).toFixed(1)}, ${(x0 + len * 0.08).toFixed(1)} ${(y + 3.5).toFixed(1)}, ${(x0 - 8).toFixed(1)} ${(y + 1.4).toFixed(1)}`,
+		`M ${(x0 - 6).toFixed(1)} ${(y + 1.1).toFixed(1)}`,
+		`C ${(x0 + len * 0.09).toFixed(1)} ${(y - 2.6).toFixed(1)}, ${(x0 + len * 0.34).toFixed(1)} ${(y - 2.8).toFixed(1)}, ${(x0 + len * 0.62).toFixed(1)} ${(y - 1.6).toFixed(1)}`,
+		`C ${(x0 + len * 0.82).toFixed(1)} ${(y - 0.9).toFixed(1)}, ${(x1 - len * 0.04).toFixed(1)} ${(y - 1.1).toFixed(1)}, ${xTip.toFixed(1)} ${(y - 0.2).toFixed(1)}`,
+		`C ${(x1 - len * 0.05).toFixed(1)} ${(y + 0.9).toFixed(1)}, ${(x0 + len * 0.78).toFixed(1)} ${(y + 1.8).toFixed(1)}, ${(x0 + len * 0.54).toFixed(1)} ${(y + 2.0).toFixed(1)}`,
+		`C ${(x0 + len * 0.28).toFixed(1)} ${(y + 2.1).toFixed(1)}, ${(x0 + len * 0.08).toFixed(1)} ${(y + 2.6).toFixed(1)}, ${(x0 - 6).toFixed(1)} ${(y + 1.1).toFixed(1)}`,
 		'Z',
 	].join(' ')
 }
 
 function buildVerticalBrushPath(x: number, yBottom: number, yTop: number): string {
 	const len = Math.max(40, yBottom - yTop)
-	const yTip = yTop - Math.min(24, len * 0.035)
+	const yTip = yTop - Math.min(22, len * 0.032)
 	return [
-		`M ${(x - 1.5).toFixed(1)} ${(yBottom + 8).toFixed(1)}`,
-		`C ${(x - 3.8).toFixed(1)} ${(yBottom - len * 0.1).toFixed(1)}, ${(x - 3.2).toFixed(1)} ${(yBottom - len * 0.36).toFixed(1)}, ${(x - 2.1).toFixed(1)} ${(yBottom - len * 0.64).toFixed(1)}`,
-		`C ${(x - 1.2).toFixed(1)} ${(yBottom - len * 0.83).toFixed(1)}, ${(x - 1.4).toFixed(1)} ${(yTop + len * 0.05).toFixed(1)}, ${(x + 0.2).toFixed(1)} ${yTip.toFixed(1)}`,
-		`C ${(x + 1.2).toFixed(1)} ${(yTop + len * 0.06).toFixed(1)}, ${(x + 2.4).toFixed(1)} ${(yBottom - len * 0.8).toFixed(1)}, ${(x + 2.5).toFixed(1)} ${(yBottom - len * 0.56).toFixed(1)}`,
-		`C ${(x + 2.7).toFixed(1)} ${(yBottom - len * 0.3).toFixed(1)}, ${(x + 3.4).toFixed(1)} ${(yBottom - len * 0.09).toFixed(1)}, ${(x - 1.5).toFixed(1)} ${(yBottom + 8).toFixed(1)}`,
+		`M ${(x - 1.2).toFixed(1)} ${(yBottom + 6).toFixed(1)}`,
+		`C ${(x - 2.8).toFixed(1)} ${(yBottom - len * 0.1).toFixed(1)}, ${(x - 2.4).toFixed(1)} ${(yBottom - len * 0.36).toFixed(1)}, ${(x - 1.6).toFixed(1)} ${(yBottom - len * 0.64).toFixed(1)}`,
+		`C ${(x - 0.9).toFixed(1)} ${(yBottom - len * 0.83).toFixed(1)}, ${(x - 1.1).toFixed(1)} ${(yTop + len * 0.05).toFixed(1)}, ${(x + 0.2).toFixed(1)} ${yTip.toFixed(1)}`,
+		`C ${(x + 0.9).toFixed(1)} ${(yTop + len * 0.06).toFixed(1)}, ${(x + 1.8).toFixed(1)} ${(yBottom - len * 0.8).toFixed(1)}, ${(x + 1.9).toFixed(1)} ${(yBottom - len * 0.56).toFixed(1)}`,
+		`C ${(x + 2.1).toFixed(1)} ${(yBottom - len * 0.3).toFixed(1)}, ${(x + 2.5).toFixed(1)} ${(yBottom - len * 0.09).toFixed(1)}, ${(x - 1.2).toFixed(1)} ${(yBottom + 6).toFixed(1)}`,
 		'Z',
-	].join(' ')
-}
-
-function buildHorizontalWispPath(x0: number, x1: number, y: number): string {
-	const len = Math.max(40, x1 - x0)
-	return [
-		`M ${(x0 + len * 0.24).toFixed(1)} ${(y + 4.8).toFixed(1)}`,
-		`Q ${(x0 + len * 0.64).toFixed(1)} ${(y + 2.9).toFixed(1)}, ${(x1 + 16).toFixed(1)} ${(y + 3.1).toFixed(1)}`,
-		`M ${(x0 + len * 0.52).toFixed(1)} ${(y - 4.1).toFixed(1)}`,
-		`Q ${(x0 + len * 0.8).toFixed(1)} ${(y - 2.7).toFixed(1)}, ${(x1 + 22).toFixed(1)} ${(y - 2.2).toFixed(1)}`,
-	].join(' ')
-}
-
-function buildVerticalWispPath(x: number, yBottom: number, yTop: number): string {
-	const len = Math.max(40, yBottom - yTop)
-	return [
-		`M ${(x - 4.6).toFixed(1)} ${(yBottom - len * 0.2).toFixed(1)}`,
-		`Q ${(x - 2.9).toFixed(1)} ${(yBottom - len * 0.62).toFixed(1)}, ${(x - 3.2).toFixed(1)} ${(yTop - 12).toFixed(1)}`,
-		`M ${(x + 4.1).toFixed(1)} ${(yBottom - len * 0.5).toFixed(1)}`,
-		`Q ${(x + 2.8).toFixed(1)} ${(yBottom - len * 0.8).toFixed(1)}, ${(x + 2.4).toFixed(1)} ${(yTop - 18).toFixed(1)}`,
 	].join(' ')
 }
 
 function buildOriginDabPath(x: number, y: number): string {
 	return [
-		`M ${(x - 5.5).toFixed(1)} ${(y + 1.5).toFixed(1)}`,
-		`C ${(x - 2.5).toFixed(1)} ${(y - 4.2).toFixed(1)}, ${(x + 4.8).toFixed(1)} ${(y - 4.5).toFixed(1)}, ${(x + 6.4).toFixed(1)} ${(y - 0.6).toFixed(1)}`,
-		`C ${(x + 4.2).toFixed(1)} ${(y + 4.4).toFixed(1)}, ${(x - 2.2).toFixed(1)} ${(y + 5.1).toFixed(1)}, ${(x - 5.5).toFixed(1)} ${(y + 1.5).toFixed(1)}`,
+		`M ${(x - 4.8).toFixed(1)} ${(y + 1.2).toFixed(1)}`,
+		`C ${(x - 2.2).toFixed(1)} ${(y - 3.6).toFixed(1)}, ${(x + 4.1).toFixed(1)} ${(y - 3.9).toFixed(1)}, ${(x + 5.4).toFixed(1)} ${(y - 0.5).toFixed(1)}`,
+		`C ${(x + 3.6).toFixed(1)} ${(y + 3.8).toFixed(1)}, ${(x - 1.9).toFixed(1)} ${(y + 4.3).toFixed(1)}, ${(x - 4.8).toFixed(1)} ${(y + 1.2).toFixed(1)}`,
 		'Z',
 	].join(' ')
 }
 
-function buildCurveAndAnchor(coords: Array<{ x: number; y: number }>): {
+interface MidpointArrow {
+	readonly x: number
+	readonly y: number
+	readonly angleDeg: number
+}
+
+function buildCurveAndAnchors(coords: Array<{ x: number; y: number }>): {
 	path: string
 	labelX: number
 	labelY: number
+	arrows: MidpointArrow[]
 } {
-	if (coords.length < 2) return { path: '', labelX: 0, labelY: 0 }
+	if (coords.length < 2) return { path: '', labelX: 0, labelY: 0, arrows: [] }
 	const parts: string[] = [`M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`]
+	const arrows: MidpointArrow[] = []
 	let bestDist = -1
 	let labelX = (coords[0].x + coords[1].x) / 2
 	let labelY = (coords[0].y + coords[1].y) / 2
@@ -83,16 +71,31 @@ function buildCurveAndAnchor(coords: Array<{ x: number; y: number }>): {
 	for (let i = 1; i < coords.length; i += 1) {
 		const prev = coords[i - 1]
 		const curr = coords[i]
-		const cx = prev.x + (curr.x - prev.x) * 0.5
+		const dx = curr.x - prev.x
+		const dy = curr.y - prev.y
+		const dist = Math.hypot(dx, dy)
+		const cx = prev.x + dx * 0.5
 		parts.push(`C ${cx.toFixed(1)} ${prev.y.toFixed(1)}, ${cx.toFixed(1)} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`)
-		const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y)
+
+		const mx = 0.5 * (prev.x + curr.x)
+		const my = 0.5 * (prev.y + curr.y)
+		const tx = 0.75 * dx
+		const ty = 1.5 * dy
+		if (dist > 140) {
+			arrows.push({
+				x: mx,
+				y: my,
+				angleDeg: (Math.atan2(ty, tx) * 180) / Math.PI,
+			})
+		}
+
 		if (dist > bestDist) {
 			bestDist = dist
-			labelX = (prev.x + curr.x) / 2
-			labelY = (prev.y + curr.y) / 2 - 11
+			labelX = mx
+			labelY = Math.abs(dy) > 40 ? my + 12 : my - 18
 		}
 	}
-	return { path: parts.join(' '), labelX, labelY }
+	return { path: parts.join(' '), labelX, labelY, arrows }
 }
 
 export function TimelineAxes({
@@ -104,6 +107,7 @@ export function TimelineAxes({
 	hoveredThread,
 	selectedEventId,
 	onHoverThread,
+	onSelectThread,
 	onSelectEvent,
 }: {
 	points: TimelinePlotPoint[]
@@ -114,6 +118,7 @@ export function TimelineAxes({
 	hoveredThread: ThreadTopic | null
 	selectedEventId: string | null
 	onHoverThread: (threadId: ThreadTopic | null) => void
+	onSelectThread: (threadId: ThreadTopic) => void
 	onSelectEvent: (ev: AnnotatedPlotEvent) => void
 }) {
 	const stageRef = useRef<HTMLDivElement>(null)
@@ -163,8 +168,8 @@ export function TimelineAxes({
 	const plotW = endX - originX
 	const plotH = originY - topY
 
-	const insetX = Math.min(72, Math.max(46, plotW * 0.1))
-	const insetY = Math.min(54, Math.max(36, plotH * 0.095))
+	const insetX = Math.min(76, Math.max(48, plotW * 0.1))
+	const insetY = Math.min(58, Math.max(40, plotH * 0.1))
 	const usableW = Math.max(20, plotW - insetX * 2)
 	const usableH = Math.max(20, plotH - insetY * 2)
 
@@ -214,7 +219,7 @@ export function TimelineAxes({
 				const coords = line.pointIds
 					.map(id => byId.get(id))
 					.filter((item): item is NonNullable<typeof item> => item !== undefined)
-				const geom = buildCurveAndAnchor(coords)
+				const geom = buildCurveAndAnchors(coords)
 				return {
 					...line,
 					...geom,
@@ -247,7 +252,7 @@ export function TimelineAxes({
 								<feDisplacementMap
 									in="SourceGraphic"
 									in2="noise"
-									scale={1.8}
+									scale={1.4}
 									xChannelSelector="R"
 									yChannelSelector="G"
 								/>
@@ -256,52 +261,150 @@ export function TimelineAxes({
 
 						<g className="sit-plot-guides" aria-hidden="true">
 							{placedTimeTicks.map((tick, idx) => (
-								<motion.path
+								<motion.line
 									key={`guide-${tick.minutes}`}
 									className="sit-plot-guide-line"
-									d={`M ${(originX + 8).toFixed(1)} ${tick.y.toFixed(1)} Q ${(originX + plotW * 0.5).toFixed(1)} ${(tick.y + (idx % 2 === 0 ? -1.4 : 1.2)).toFixed(1)}, ${endX.toFixed(1)} ${tick.y.toFixed(1)}`}
+									x1={originX + 8}
+									y1={tick.y}
+									x2={endX}
+									y2={tick.y}
 									initial={{ pathLength: 0, opacity: 0 }}
 									animate={{ pathLength: 1, opacity: 1 }}
-									transition={{ duration: 0.72, delay: 0.14 + idx * 0.06, ease: [0.22, 1, 0.36, 1] }}
+									transition={{ duration: 0.65, delay: 0.12 + idx * 0.05, ease: [0.16, 1, 0.3, 1] }}
+								/>
+							))}
+							{placedTicks.map((tick, idx) => (
+								<motion.line
+									key={`vguide-${tick.ts}`}
+									className="sit-plot-vguide-line"
+									x1={tick.x}
+									y1={topY + 14}
+									x2={tick.x}
+									y2={originY - 6}
+									initial={{ opacity: 0 }}
+									animate={{ opacity: 1 }}
+									transition={{ duration: 0.5, delay: 0.18 + idx * 0.04 }}
 								/>
 							))}
 						</g>
 
 						{placedThreads.length > 0 ? (
-							<g className="sit-plot-trajectory" aria-hidden="true">
+							<g className="sit-plot-trajectory">
 								{placedThreads.map((line, idx) => {
 									const isHighlighted = hoveredThread === line.threadId
 									const isDimmed = hoveredThread !== null && hoveredThread !== line.threadId
+									const edgeLabel = line.problemTitle.length > 34
+										? `${line.problemTitle.slice(0, 32).trimEnd()}…`
+										: line.problemTitle
+									const pillW = Math.max(82, Math.min(228, edgeLabel.length * 6.4 + 24))
+									const pillX = Math.max(originX + pillW / 2 + 8, Math.min(endX - pillW / 2 - 4, line.labelX))
+									const pillY = Math.max(topY + 14, Math.min(originY - 14, line.labelY))
 									return (
 										<g key={`thread-${dataKey}-${line.threadId}`}>
+											<motion.path
+												className="sit-plot-curve-halo"
+												d={line.path}
+												stroke={line.color}
+												initial={{ pathLength: 0, opacity: 0 }}
+												animate={{
+													pathLength: 1,
+													opacity: isDimmed ? 0.03 : isHighlighted ? 0.22 : 0.1,
+												}}
+												transition={{
+													pathLength: { duration: 0.85, delay: 0.22 + idx * 0.1, ease: [0.16, 1, 0.3, 1] },
+													opacity: { duration: 0.24 },
+												}}
+											/>
 											<motion.path
 												className={`sit-plot-curve${isHighlighted ? ' is-active' : ''}`}
 												data-thread={line.threadId}
 												d={line.path}
 												stroke={line.color}
-												strokeDasharray={line.dashed ? '7 5' : undefined}
+												strokeDasharray={line.dashed ? '6 5' : undefined}
 												initial={{ pathLength: 0, opacity: 0 }}
 												animate={{
 													pathLength: 1,
-													opacity: isDimmed ? 0.14 : isHighlighted ? 1 : 0.76,
+													opacity: isDimmed ? 0.16 : isHighlighted ? 1 : 0.78,
 												}}
 												transition={{
-													pathLength: { duration: 0.85, delay: 0.24 + idx * 0.12, ease: [0.22, 1, 0.36, 1] },
-													opacity: { duration: 0.22 },
+													pathLength: { duration: 0.85, delay: 0.22 + idx * 0.1, ease: [0.16, 1, 0.3, 1] },
+													opacity: { duration: 0.24 },
 												}}
 											/>
-											<motion.text
-												className="sit-edge-locator"
-												x={line.labelX}
-												y={line.labelY}
-												textAnchor="middle"
-												fill={line.color}
-												initial={{ opacity: 0 }}
-												animate={{ opacity: isDimmed ? 0.18 : isHighlighted ? 1 : 0.86 }}
-												transition={{ duration: 0.35, delay: 0.55 + idx * 0.1 }}
+											<path
+												className="sit-plot-curve-hit"
+												d={line.path}
+												fill="none"
+												stroke="transparent"
+												strokeWidth={22}
+												onMouseEnter={() => onHoverThread(line.threadId)}
+												onMouseLeave={() => onHoverThread(null)}
+												onClick={() => onSelectThread(line.threadId)}
+											/>
+											{line.arrows.map((arrow, aIdx) => (
+												<g key={aIdx} transform={`translate(${arrow.x.toFixed(1)} ${arrow.y.toFixed(1)}) rotate(${arrow.angleDeg.toFixed(1)})`} style={{ pointerEvents: 'none' }}>
+													<motion.g
+														initial={{ opacity: 0, scale: 0.5 }}
+														animate={{ opacity: isDimmed ? 0.12 : isHighlighted ? 1 : 0.86, scale: 1 }}
+														transition={{ duration: 0.36, delay: 0.56 + idx * 0.1 }}
+													>
+														<circle cx="0" cy="0" r="7" fill="#f3f5f9" stroke={line.color} strokeWidth="1.2" opacity="0.96" />
+														<path
+															d="M -2.2 -2.6 L 2.4 0 L -2.2 2.6"
+															fill="none"
+															stroke={line.color}
+															strokeWidth="1.5"
+															strokeLinecap="round"
+															strokeLinejoin="round"
+														/>
+													</motion.g>
+												</g>
+											))}
+											<g
+												className="sit-edge-pill-btn"
+												role="button"
+												tabIndex={0}
+												aria-label={`Inspect ${line.problemTitle}`}
+												transform={`translate(${pillX.toFixed(1)} ${pillY.toFixed(1)})`}
+												onMouseEnter={() => onHoverThread(line.threadId)}
+												onMouseLeave={() => onHoverThread(null)}
+												onFocus={() => onHoverThread(line.threadId)}
+												onBlur={() => onHoverThread(null)}
+												onClick={() => onSelectThread(line.threadId)}
+												onKeyDown={e => {
+													if (e.key === 'Enter' || e.key === ' ') {
+														e.preventDefault()
+														onSelectThread(line.threadId)
+													}
+												}}
 											>
-												{line.locator}
-											</motion.text>
+												<motion.g
+													initial={{ opacity: 0, y: 4 }}
+													animate={{ opacity: isDimmed ? 0.14 : isHighlighted ? 1 : 0.96, y: 0 }}
+													transition={{ duration: 0.35, delay: 0.55 + idx * 0.1 }}
+												>
+													<rect
+														x={-pillW / 2}
+														y="-11"
+														width={pillW}
+														height="22"
+														rx="11"
+														fill={isHighlighted ? '#ffffff' : '#f3f5f9'}
+														stroke={line.color}
+														strokeOpacity={isHighlighted ? 0.85 : 0.42}
+														strokeWidth={isHighlighted ? 1.4 : 1}
+													/>
+													<text
+														className="sit-edge-locator"
+														x="0"
+														y="3.8"
+														textAnchor="middle"
+														fill={line.color}
+													>
+														{edgeLabel}
+													</text>
+												</motion.g>
+											</g>
 										</g>
 									)
 								})}
@@ -314,23 +417,15 @@ export function TimelineAxes({
 								d={buildVerticalBrushPath(originX, originY, topY)}
 							/>
 							<path
-								className="sit-plot-brush-wisp"
-								d={buildVerticalWispPath(originX, originY, topY)}
-							/>
-							<path
 								className="sit-plot-brush-axis sit-plot-brush-x"
 								d={buildHorizontalBrushPath(originX, endX, originY)}
-							/>
-							<path
-								className="sit-plot-brush-wisp"
-								d={buildHorizontalWispPath(originX, endX, originY)}
 							/>
 
 							{placedTimeTicks.map(tick => (
 								<path
 									key={`ytick-${tick.minutes}`}
 									className="sit-plot-tick-stroke"
-									d={`M ${(originX - 11).toFixed(1)} ${(tick.y + 0.6).toFixed(1)} Q ${(originX - 5).toFixed(1)} ${(tick.y - 0.8).toFixed(1)}, ${(originX - 1).toFixed(1)} ${tick.y.toFixed(1)}`}
+									d={`M ${(originX - 9).toFixed(1)} ${tick.y.toFixed(1)} L ${(originX - 1).toFixed(1)} ${tick.y.toFixed(1)}`}
 								/>
 							))}
 
@@ -339,7 +434,7 @@ export function TimelineAxes({
 									<path
 										key={`xtick-date-${tick.ts}`}
 										className="sit-plot-tick-stroke"
-										d={`M ${tick.x.toFixed(1)} ${(originY + 2).toFixed(1)} Q ${(tick.x + 0.7).toFixed(1)} ${(originY + 7).toFixed(1)}, ${(tick.x - 0.4).toFixed(1)} ${(originY + 12).toFixed(1)}`}
+										d={`M ${tick.x.toFixed(1)} ${(originY + 2).toFixed(1)} L ${tick.x.toFixed(1)} ${(originY + 10).toFixed(1)}`}
 									/>
 								))
 								: Array.from({ length: PLACEHOLDER_X_TICKS }, (_, idx) => {
@@ -349,7 +444,7 @@ export function TimelineAxes({
 										<path
 											key={`xtick-${idx}`}
 											className="sit-plot-tick-stroke"
-											d={`M ${x.toFixed(1)} ${(originY + 2).toFixed(1)} Q ${(x + 0.7).toFixed(1)} ${(originY + 7).toFixed(1)}, ${(x - 0.4).toFixed(1)} ${(originY + 12).toFixed(1)}`}
+											d={`M ${x.toFixed(1)} ${(originY + 2).toFixed(1)} L ${x.toFixed(1)} ${(originY + 10).toFixed(1)}`}
 										/>
 									)
 								})}
@@ -358,8 +453,8 @@ export function TimelineAxes({
 								className="sit-plot-origin-dab"
 								d={buildOriginDabPath(originX, originY)}
 								initial={{ scale: 0, opacity: 0 }}
-								animate={{ scale: 1, opacity: 0.96 }}
-								transition={{ duration: 0.4, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+								animate={{ scale: 1, opacity: 0.94 }}
+								transition={{ duration: 0.4, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
 								style={{ transformOrigin: `${originX}px ${originY}px` }}
 							/>
 						</g>
@@ -378,12 +473,12 @@ export function TimelineAxes({
 								<motion.text
 									key={`ylabel-${tick.minutes}`}
 									className="sit-plot-tick-label"
-									x={originX - 18}
+									x={originX - 16}
 									y={tick.y + 4}
 									textAnchor="end"
 									initial={{ opacity: 0, x: -4 }}
 									animate={{ opacity: 1, x: 0 }}
-									transition={{ duration: 0.32, delay: 0.16 + idx * 0.04 }}
+									transition={{ duration: 0.32, delay: 0.14 + idx * 0.04 }}
 								>
 									{tick.label}
 								</motion.text>
@@ -394,11 +489,11 @@ export function TimelineAxes({
 									key={`xlabel-${tick.ts}`}
 									className="sit-plot-tick-label"
 									x={tick.x}
-									y={originY + 28}
+									y={originY + 26}
 									textAnchor="middle"
 									initial={{ opacity: 0, y: 6 }}
 									animate={{ opacity: 1, y: 0 }}
-									transition={{ duration: 0.36, delay: 0.25 + idx * 0.05 }}
+									transition={{ duration: 0.36, delay: 0.22 + idx * 0.05 }}
 								>
 									{tick.label}
 								</motion.text>

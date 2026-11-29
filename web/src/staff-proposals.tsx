@@ -1,3 +1,4 @@
+import { EvidenceCitationSource } from './citation-source'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, opsApi } from './api'
 import type { CaseProposalsResponse, OpsCase, ProposedActionType, ProposedStaffAction, StaffAction } from './contracts'
@@ -300,6 +301,9 @@ export function AiActionProposals({
 					</div>
 					<h3>{proposal.title}</h3>
 					<p className="proposal-rationale">{proposal.rationale}</p>
+					{proposal.evidenceIds.length > 0 && <ul className="sources">{proposal.evidenceIds.map(id => <li key={id}>
+						<EvidenceCitationSource caseId={item.caseId} id={id} records={item.evidence} />
+					</li>)}</ul>}
 					{!isEditing && <p className="proposal-preview">{previewSummary(proposal, draft)}</p>}
 
 					{isEditing && !isApproved && <div className="proposal-editor">

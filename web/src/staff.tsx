@@ -1,3 +1,4 @@
+import { EvidenceCitationSource } from './citation-source'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { opsApi } from './api'
 import type { CallOffer, CallerContextSummary, OpsCase, ProposedActionType, Suggestion, TranscriptSegment } from './contracts'
@@ -141,11 +142,10 @@ function StaffQueue() {
 	</div>
 }
 
-function Sources({ ids, evidence }: { ids: string[]; evidence: OpsCase['evidence'] }) {
-	return <ul className="sources">{ids.map(id => {
-		const source = evidence.find(item => item.evidenceId === id)
-		return <li key={id}>{source ? <a href={'#source-' + encodeURIComponent(id)}>{source.sourceRecordId}</a> : id}</li>
-	})}</ul>
+function Sources({ ids, evidence, caseId }: { ids: string[]; evidence: OpsCase['evidence']; caseId: string }) {
+	return <ul className="sources">{ids.map(id => <li key={id}>
+		<EvidenceCitationSource caseId={caseId} id={id} records={evidence} />
+	</li>)}</ul>
 }
 
 function UpdatedTag({ active }: { active?: boolean }) {
@@ -170,7 +170,7 @@ function CaseRecords({
 			{item.attempts.length === 0 && <p className="muted">No fixes recorded.</p>}
 			<ul className="records">{item.attempts.map(attempt => <li key={attempt.eventId}>
 				<p>{attempt.summary}</p><time className="muted" dateTime={attempt.occurredAt}>{formatTime(attempt.occurredAt)}</time>
-				<Sources ids={attempt.evidenceIds} evidence={item.evidence} />
+				<Sources ids={attempt.evidenceIds} evidence={item.evidence} caseId={item.caseId} />
 			</li>)}</ul>
 		</section>
 		<section className={'card' + (isHighlighted('work') ? ' live-updated' : '')} id="work-items">
@@ -265,7 +265,7 @@ function LiveNotes({
 				<p>{suggestion.summary}</p>
 				<p><strong>Suggested reply</strong><br />{suggestion.suggestedReply}</p>
 				<p><strong>Next action</strong><br />{suggestion.nextAction}</p>
-				<Sources ids={suggestion.evidenceIds} evidence={evidence} />
+				<Sources ids={suggestion.evidenceIds} evidence={evidence} caseId={suggestion.caseId} />
 			</div> : <p className="muted">Auto-surfaces cited RAG facts while talking.</p>}
 		</section>
 	</>
@@ -571,7 +571,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 							<span className="studio-action-label">Recommended next step</span>
 							<p>{caseIntel.nextAction}</p>
 						</div>}
-						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} />}
+						{call?.evidenceIds && <Sources ids={call.evidenceIds} evidence={item.evidence} caseId={item.caseId} />}
 						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active voice call.</p>}
 					</section>
 					{(call?.mode === 'staff_assist' || callSegments.length > 0 || activeSuggestion) &&

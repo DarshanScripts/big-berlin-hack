@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
@@ -104,16 +106,34 @@ class ArbioCaseClient:
             await self._owned_client.aclose()
             self._owned_client = None
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _client(self) -> httpx.AsyncClient:
         if self._external_client is not None:
-            return await self._external_client.request(
-                method, f"{self.base_url}{path}", headers=self._headers(), **kwargs
-            )
+            return self._external_client
         if self._owned_client is None or self._owned_client.is_closed:
             self._owned_client = httpx.AsyncClient(timeout=15.0)
-        return await self._owned_client.request(
+        return self._owned_client
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        return await self._client().request(
             method, f"{self.base_url}{path}", headers=self._headers(), **kwargs
         )
+
+    async def stream_staff_chat(
+        self, grant: str, message: str, history: list[dict[str, str]],
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        async with self._client().stream(
+            "POST", f"{self.base_url}/api/internal/voice/staff-chat",
+            headers={**self._headers(), "Accept": "application/x-ndjson"},
+            json={"grant": grant, "message": message, "history": history},
+        ) as response:
+            response.raise_for_status()
+            if "application/x-ndjson" not in response.headers.get("content-type", ""):
+                await response.aread()
+                yield {"type": "done", "data": response.json()}
+                return
+            async for line in response.aiter_lines():
+                if line.strip():
+                    yield json.loads(line)
 
     async def resolve_caller(self, caller_phone: str) -> dict[str, Any]:
         if not self.is_configured:

@@ -1,7 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { ClusterCanvasPage } from './cluster-canvas'
 import { GuestPage } from './guest'
-import { HomePage } from './home'
 import { HomeV3Page } from './home-v3'
 import { MapCanvasPage } from './map-canvas'
 import { SituationCanvasPage } from './situation-canvas'
@@ -10,8 +9,7 @@ import './styles.css'
 
 const path = location.pathname.replace(/\/$/, '') || '/'
 const staff = path === '/ops' || path.startsWith('/ops/')
-const homeV3 = path === '/v3'
-const home = path === '/' || path === '/v1' || path === '/v2' || path === '/v4'
+const home = path === '/'
 const mapCanvas = path === '/map' || path === '/buildings'
 const clusterCanvas = path === '/clusters' || path === '/priority'
 const situationCanvasMatch = path.match(/^\/situations(?:\/([^/]+))?$/)
@@ -20,13 +18,9 @@ const root = document.getElementById('root')
 if (!root) throw new Error('Missing application root')
 
 createRoot(root).render(
-	homeV3 ? (
+	home ? (
 		<main id="content" tabIndex={-1} className="hv3-main">
 			<HomeV3Page />
-		</main>
-	) : home ? (
-		<main id="content" tabIndex={-1} className="home-main">
-			<HomePage path={path} />
 		</main>
 	) : mapCanvas ? (
 		<main id="content" tabIndex={-1} className="sit-canvas-main">

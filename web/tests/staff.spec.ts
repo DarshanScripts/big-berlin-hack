@@ -50,7 +50,11 @@ test('S01 pending offer, takeover, private assist and open repair', async ({ pag
 	await expect(transcript.getByText('Is the heating', { exact: true })).toHaveCount(0)
 	await expect(page.locator('.card').filter({ has: page.getByRole('heading', { name: 'Private suggestion' }) })
 		.getByText('The fault returned after the previous reset.')).toBeVisible()
-	await expect(page.getByRole('link', { name: 'S01 prior repair' }).last()).toHaveAttribute('href', '#source-evidence-prior-reset')
+	await page.locator('#private-suggestion').getByRole('button', { name: 'S01 prior repair' }).click()
+	const sourceDialog = page.getByRole('dialog', { name: 'S01 prior repair' })
+	await expect(sourceDialog.locator('mark')).not.toBeEmpty()
+	await page.keyboard.press('Escape')
+	await expect(sourceDialog).not.toBeVisible()
 
 	await page.getByRole('button', { name: 'Pause Assist' }).click()
 	await expect(page.getByText(/Assist paused/)).toBeVisible()

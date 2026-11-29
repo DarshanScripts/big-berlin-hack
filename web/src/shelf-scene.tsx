@@ -20,6 +20,16 @@ import {
 import type { HomeActivityState, HomeSignalSpec, ShelfHomeSpec } from './shelf-catalog'
 import { ShelfHomeModel, ShelfStudioProps } from './shelf-homes'
 
+export type ShelfActivity = {
+	phase: 'working' | 'finished'
+	id: number
+	title: string
+	home: string
+	reply: string
+	escalated: boolean
+	origin: Point2
+}
+
 interface QueuedSignal {
 	readonly id: number
 	readonly homeId: string
@@ -70,12 +80,12 @@ const HOME_BY_ID: ReadonlyMap<string, ShelfHomeSpec> = new Map(
 	SHELF_HOMES.map(h => [h.id, h]),
 )
 
-function pickSignalForHome(home: ShelfHomeSpec, allowEscalate: boolean): HomeSignalSpec {
-	const pool = allowEscalate
-		? home.signals
-		: home.signals.filter(s => s.kind === 'routine')
-	const list = pool.length > 0 ? pool : home.signals
-	return list[Math.floor(Math.random() * list.length)]
+function pickSignalForHome(home: ShelfHomeSpec): HomeSignalSpec {
+	const needsStaff = Math.random() < 0.2
+	const matching = home.signals.filter(signal => (signal.kind === 'escalate') === needsStaff)
+	const pool = matching.length ? matching : home.signals
+	const signal = pool[Math.floor(Math.random() * pool.length)]
+	return needsStaff ? { ...signal, kind: 'escalate', reply: 'Calling staff' } : signal
 }
 
 function pickNextRandomHome(excludeIds: ReadonlySet<string>, lastHomeId: string): ShelfHomeSpec {
@@ -136,12 +146,16 @@ function ShelfPlank({ w }: { w: number }) {
 	)
 }
 
-export function ShelfScene() {
+export function ShelfScene({ onActivity, listening }: { onActivity: (outcome: ShelfActivity) => void; listening: boolean }) {
+	const svgRef = useRef<SVGSVGElement>(null)
+	const listeningRef = useRef(listening)
+	useEffect(() => { listeningRef.current = listening }, [listening])
 	const initialHome = SHELF_HOMES[1]
 	const initialPt = projectIso(initialHome.perch.u, initialHome.perch.v, initialHome.perch.w)
 
 	const [hoveredId, setHoveredId] = useState<string | null>(null)
 	const [queue, setQueue] = useState<readonly QueuedSignal[]>([])
+	const [activeSignal, setActiveSignal] = useState<QueuedSignal | null>(null)
 	const [activeHomeId, setActiveHomeId] = useState<string | null>(null)
 	const [activePhase, setActivePhase] = useState<'none' | 'working' | 'resolved' | 'escalated'>('none')
 	const [flashes, setFlashes] = useState<readonly FlashOutcome[]>([])
@@ -171,8 +185,6 @@ export function ShelfScene() {
 	const queueRef = useRef<QueuedSignal[]>([])
 	const currentHomeRef = useRef<ShelfHomeSpec>(initialHome)
 	const nextIdRef = useRef(1)
-	const handledCountRef = useRef(4)
-	const escalatedCountRef = useRef(1)
 	const flashesRef = useRef<FlashOutcome[]>([])
 	const burstsRef = useRef<ImpactBurst[]>([])
 
@@ -180,8 +192,7 @@ export function ShelfScene() {
 		const home = HOME_BY_ID.get(homeId)
 		if (!home) return
 		if (queueRef.current.some(item => item.homeId === homeId)) return
-		const allowEscalate = (handledCountRef.current + escalatedCountRef.current) % 6 === 5
-		const spec = pickSignalForHome(home, allowEscalate)
+		const spec = pickSignalForHome(home)
 		const entry: QueuedSignal = {
 			id: nextIdRef.current++,
 			homeId,
@@ -197,6 +208,20 @@ export function ShelfScene() {
 
 	useEffect(() => {
 		const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+		function report(phase: ShelfActivity['phase'], home: ShelfHomeSpec, signal: QueuedSignal, point: Point2) {
+			const screen = svgRef.current?.getScreenCTM()
+			const origin = screen ? new DOMPoint(point.x, point.y).matrixTransform(screen) : point
+			onActivity({
+				phase,
+				id: signal.id,
+				title: signal.spec.label,
+				home: home.name,
+				reply: signal.spec.reply,
+				escalated: signal.spec.kind === 'escalate',
+				origin,
+			})
+		}
 
 		type MachineState =
 			| { kind: 'idle'; since: number; restUntil: number; facing: 1 | -1 }
@@ -258,13 +283,17 @@ export function ShelfScene() {
 		const seedEntry: QueuedSignal = {
 			id: nextIdRef.current++,
 			homeId: firstHome.id,
-			spec: firstHome.signals[0],
+			spec: pickSignalForHome(firstHome),
 		}
 		queueRef.current = [seedEntry]
 		setQueue([seedEntry])
 
 		const tick = (now: number) => {
 			if (cancelled) return
+			if (listeningRef.current) {
+				rafId = requestAnimationFrame(tick)
+				return
+			}
 
 			if (flashesRef.current.length > 0) {
 				const alive = flashesRef.current.filter(f => f.expiresAt > now)
@@ -290,12 +319,10 @@ export function ShelfScene() {
 				if (state.kind === 'leap') busy.add(state.to.id)
 				else if (state.kind !== 'idle') busy.add(state.target.id)
 				const nextHome = pickNextRandomHome(busy, currentHomeRef.current.id)
-				const total = handledCountRef.current + escalatedCountRef.current
-				const allowEscalate = total > 0 && total % 6 === 5
 				const entry: QueuedSignal = {
 					id: nextIdRef.current++,
 					homeId: nextHome.id,
-					spec: pickSignalForHome(nextHome, allowEscalate),
+					spec: pickSignalForHome(nextHome),
 				}
 				queueRef.current = [...queueRef.current, entry]
 				setQueue([...queueRef.current])
@@ -324,6 +351,7 @@ export function ShelfScene() {
 					queueRef.current = rest
 					setQueue([...rest])
 					if (target) {
+						setActiveSignal(nextSig)
 						const tp = projectIso(target.perch.u, target.perch.v, target.perch.w)
 						facing = tp.x >= pt.x ? 1 : -1
 						state = { kind: 'anticipate', since: now, target, signal: nextSig, facing }
@@ -530,6 +558,7 @@ export function ShelfScene() {
 					trail: [],
 				}
 				if (t >= 1) {
+					report('working', state.target, state.signal, pt)
 					state = {
 						kind: 'work',
 						since: now,
@@ -541,7 +570,7 @@ export function ShelfScene() {
 					}
 				}
 			} else if (state.kind === 'work') {
-				const dur = reduced ? 480 : 880
+				const dur = reduced ? 680 : 1550
 				const t = Math.min(1, (now - state.since) / dur)
 				const pt = projectIso(state.target.perch.u, state.target.perch.v, state.target.perch.w)
 				const touchPt = projectIso(state.target.touchTarget.u, state.target.touchTarget.v, state.target.touchTarget.w)
@@ -583,13 +612,9 @@ export function ShelfScene() {
 				}
 				if (t >= 1) {
 					const isEscalate = state.signal.spec.kind === 'escalate'
-					if (isEscalate) {
-						escalatedCountRef.current += 1
-						setActivePhase('escalated')
-					} else {
-						handledCountRef.current += 1
-						setActivePhase('resolved')
-					}
+					setActivePhase(isEscalate ? 'escalated' : 'resolved')
+					setActiveSignal(null)
+					report('finished', state.target, state.signal, pt)
 					const outcome: FlashOutcome = {
 						homeId: state.target.id,
 						kind: isEscalate ? 'escalated' : 'resolved',
@@ -648,7 +673,7 @@ export function ShelfScene() {
 			cancelled = true
 			if (rafId) cancelAnimationFrame(rafId)
 		}
-	}, [])
+	}, [onActivity])
 
 	const homeStateMap = useMemo(() => {
 		const map = new Map<string, HomeActivityState>()
@@ -675,8 +700,8 @@ export function ShelfScene() {
 			shadowY={anim.shadowY}
 			shadowVisible={anim.shadowVisible}
 			elevation={anim.elevation}
-			scaleX={anim.scaleX}
-			scaleY={anim.scaleY}
+			scaleX={anim.scaleX * 1.16}
+			scaleY={anim.scaleY * 1.16}
 			tiltDeg={anim.tiltDeg}
 			facing={anim.facing}
 			lookX={anim.lookX}
@@ -690,8 +715,9 @@ export function ShelfScene() {
 
 	return (
 		<svg
+			ref={svgRef}
 			className="hv3-shelf-svg"
-			viewBox="190 -58 860 915"
+			viewBox="184 -20 884 865"
 			role="img"
 			aria-label="Isometric architectural shelf of diverse homes and glass towers with an autonomous orange bouncing concierge capsule leaping across tiers to handle guest signals"
 		>
@@ -737,6 +763,8 @@ export function ShelfScene() {
 								tabIndex={0}
 								aria-label={`Send guest signal to ${home.name} in ${home.city}`}
 								onClick={() => triggerHomeSignal(home.id, true)}
+								onFocus={() => setHoveredId(home.id)}
+								onBlur={() => setHoveredId(prev => prev === home.id ? null : prev)}
 								onMouseEnter={() => setHoveredId(home.id)}
 								onMouseLeave={() => setHoveredId(prev => (prev === home.id ? null : prev))}
 								onKeyDown={e => {
@@ -757,10 +785,10 @@ export function ShelfScene() {
 				shadowX={anim.shadowX}
 				shadowY={anim.shadowY}
 				elevation={anim.elevation}
-				visible={anim.shadowVisible}
+				visible={anim.shadowVisible && !listening}
 			/>
 
-			{!anim.inFrontOfPosts && mascotElement}
+			{!listening && !anim.inFrontOfPosts && mascotElement}
 
 			<g className="hv3-posts-front-group" pointerEvents="none">
 				{postPositions.map(u => (
@@ -813,17 +841,17 @@ export function ShelfScene() {
 				</g>
 			)}
 
-			{anim.inFrontOfPosts && mascotElement}
+			{!listening && anim.inFrontOfPosts && mascotElement}
 
 			<g className="hv3-signals-layer" pointerEvents="none">
-				{queue.map(item => {
+				{(activeSignal ? [activeSignal, ...queue.filter(item => item.homeId !== activeSignal.homeId)] : queue).map(item => {
 					const home = HOME_BY_ID.get(item.homeId)
 					if (!home) return null
 					const anchor = projectIso(home.signalAnchor.u, home.signalAnchor.v, home.signalAnchor.w)
 					const ringPt = projectIso(home.touchTarget.u, home.touchTarget.v, home.touchTarget.w)
 					const isEsc = item.spec.kind === 'escalate'
 					const accent = isEsc ? '#e11d48' : '#ea580c'
-					const pillW = Math.max(82, item.spec.label.length * 6.8 + 26)
+					const pillW = Math.max(82, item.spec.label.length * 7.8 + 32)
 					return (
 						<g key={item.id}>
 							<g transform={`translate(${ringPt.x.toFixed(1)} ${ringPt.y.toFixed(1)})`}>
@@ -834,16 +862,16 @@ export function ShelfScene() {
 								<g filter="url(#hv3PillShadow)" className="hv3-signal-pill">
 									<rect
 										x={-pillW / 2}
-										y="-18"
+										y="-21"
 										width={pillW}
-										height="23"
-										rx="11.5"
+										height="28"
+										rx="14"
 										fill="#ffffff"
 										stroke={accent}
 										strokeWidth="1.2"
 									/>
-									<circle cx={-pillW / 2 + 11.5} cy="-6.5" r="3.1" fill={accent} />
-									<text x={-pillW / 2 + 20} y="-3" className="hv3-pill-text" fill="#132642">
+									<circle cx={-pillW / 2 + 11.5} cy="-7" r="3.5" fill={accent} />
+									<text x={-pillW / 2 + 22} y="-2.5" className="hv3-pill-text" fill="#132642">
 										{item.spec.label}
 									</text>
 								</g>
@@ -858,7 +886,7 @@ export function ShelfScene() {
 					const anchor = projectIso(home.perch.u, home.perch.v, home.perch.w + 0.56)
 					const isEsc = flash.kind === 'escalated'
 					const accent = isEsc ? '#e11d48' : '#059669'
-					const pillW = Math.max(84, flash.label.length * 6.6 + 24)
+					const pillW = Math.max(84, flash.label.length * 7.8 + 28)
 					return (
 						<g
 							key={`${flash.homeId}-${flash.expiresAt}`}
@@ -867,15 +895,15 @@ export function ShelfScene() {
 							<g filter="url(#hv3PillShadow)" className="hv3-outcome-pill">
 								<rect
 									x={-pillW / 2}
-									y="-18"
+									y="-21"
 									width={pillW}
-									height="23"
-									rx="11.5"
+									height="28"
+									rx="14"
 									fill="#ffffff"
 									stroke={accent}
 									strokeWidth="1.2"
 								/>
-								<text x="0" y="-3" textAnchor="middle" className="hv3-pill-text" fill={accent}>
+								<text x="0" y="-2.5" textAnchor="middle" className="hv3-pill-text" fill={accent}>
 									{flash.label}
 								</text>
 							</g>
@@ -888,20 +916,20 @@ export function ShelfScene() {
 					if (!home) return null
 					const anchor = projectIso(home.signalAnchor.u, home.signalAnchor.v, home.signalAnchor.w)
 					const label = `${home.name} · ${home.city}`
-					const pillW = Math.max(108, label.length * 6.4 + 22)
+					const pillW = Math.max(108, label.length * 7.4 + 28)
 					return (
 						<g transform={`translate(${anchor.x.toFixed(1)} ${anchor.y.toFixed(1)})`} filter="url(#hv3PillShadow)">
 							<rect
 								x={-pillW / 2}
-								y="-18"
+								y="-21"
 								width={pillW}
-								height="23"
-								rx="11.5"
+								height="28"
+								rx="14"
 								fill="#ffffff"
 								stroke="#3c4d66"
 								strokeWidth="1.1"
 							/>
-							<text x="0" y="-3" textAnchor="middle" className="hv3-pill-text" fill="#132642">
+							<text x="0" y="-2.5" textAnchor="middle" className="hv3-pill-text" fill="#132642">
 								{label}
 							</text>
 						</g>

@@ -18,14 +18,20 @@ test('map voice panel streams both speakers and gates post-call actions', async 
 		await expect(voice.getByRole('button', { name: 'Accept Call' })).toBeFocused()
 		await page.keyboard.press('Enter')
 		await expect(voice.getByText('Ringing staff phone').first()).toBeVisible()
-		await expect(voice.getByText('Listening privately')).toBeVisible()
+		await expect(voice.locator('.voice-listening-pill')).toBeVisible()
+		await expect(voice.locator('.voice-listening-pill')).toContainText('Listening')
 		const feed = voice.getByRole('log', { name: 'Live conversation' })
 		await expect(feed.getByText('Is the heating repair still open?')).toBeVisible()
 		await expect(feed.getByText('Is the heating', { exact: true })).toHaveCount(0)
 		await expect(feed.getByText('I will check the repair record and confirm the next visit.')).toBeVisible()
 		await expect(feed.getByText('Private suggestion')).toBeVisible()
-		await feed.getByText('Sources (1)').click()
-		await expect(feed.getByText('S01 prior repair')).toBeVisible()
+		const citation = feed.getByRole('button', { name: 'Open Repair source trail' })
+		await citation.click()
+		const sourceDialog = page.getByRole('dialog', { name: 'Repair source trail' })
+		await expect(sourceDialog.getByText('S01 prior repair').first()).toBeVisible()
+		await expect(sourceDialog.getByText(/technician reset the heating system/)).toBeVisible()
+		await sourceDialog.getByRole('button', { name: 'Close' }).click()
+		await expect(citation).toBeFocused()
 
 		await voice.locator('input[type=file]').setInputFiles({
 			name: 'repair-note.txt', mimeType: 'text/plain', buffer: Buffer.from('Boiler repair note'),

@@ -3,7 +3,7 @@ import type { KeyboardEvent, PointerEvent } from 'react'
 import { AnimatePresence, MotionConfig, motion } from 'motion/react'
 import { request } from './api'
 import { BuildingMap } from './building-map'
-import type { MapCityView } from './building-map'
+import { ClusterKnnPlot } from './cluster-knn-plot'
 import { usePoll } from './hooks'
 import { classifyUnitRegion, portfolioResponseSchema } from './ops-data'
 import type { PortfolioBuilding, PortfolioUnit, UrgencyRegion } from './ops-data'
@@ -34,27 +34,26 @@ function regionMeta(region: UrgencyRegion): { tone: string; label: string } {
 function BuildingDossierPopup({
 	building,
 	units,
+	focusedUnitId,
 	onClose,
 	onOpenSituation,
 }: {
 	building: PortfolioBuilding
 	units: PortfolioUnit[]
+	focusedUnitId: string | null
 	onClose: () => void
 	onOpenSituation: (id: string) => void
 }) {
 	const region = classifyUnitRegion(building)
 	const meta = regionMeta(region)
 
-	const wings = useMemo(() => {
-		const map = new Map<string, PortfolioUnit[]>()
-		const sorted = [...units].sort((a, b) => (b.urgencyScore - a.urgencyScore) || (b.urgentCount - a.urgentCount))
-		for (const u of sorted) {
-			const list = map.get(u.buildingWing) ?? []
-			list.push(u)
-			map.set(u.buildingWing, list)
-		}
-		return Array.from(map.entries())
-	}, [units])
+	const sortedUnits = useMemo(() => {
+		return [...units].sort((a, b) => {
+			if (focusedUnitId && a.unitId === focusedUnitId) return -1
+			if (focusedUnitId && b.unitId === focusedUnitId) return 1
+			return (b.urgencyScore - a.urgencyScore) || (b.urgentCount - a.urgentCount)
+		})
+	}, [units, focusedUnitId])
 
 	const sharedEmails = useMemo(() => {
 		const seen = new Map<string, PortfolioUnit['unreadEmails'][number]>()
@@ -82,140 +81,116 @@ function BuildingDossierPopup({
 			className="sit-popup-backdrop"
 			role="dialog"
 			aria-modal="true"
-			aria-label={`${building.propertyName} building dossier`}
+			aria-label={`${building.propertyName} apartments`}
 			initial={{ opacity: 0 }}
 			animate={{ opacity: 1 }}
 			exit={{ opacity: 0 }}
-			transition={{ duration: 0.28, ease: SOOTHING_EASE }}
+			transition={{ duration: 0.26, ease: SOOTHING_EASE }}
 			onClick={onClose}
 		>
 			<motion.div
-				className="sit-popup-card clu-dossier-card map-dossier-card"
-				initial={{ opacity: 0, scale: 0.94, y: 18 }}
+				className="sit-popup-card map-dossier-card"
+				initial={{ opacity: 0, scale: 0.95, y: 14 }}
 				animate={{ opacity: 1, scale: 1, y: 0 }}
-				exit={{ opacity: 0, scale: 0.95, y: 12 }}
-				transition={{ duration: 0.36, ease: SOOTHING_EASE }}
+				exit={{ opacity: 0, scale: 0.96, y: 10 }}
+				transition={{ duration: 0.32, ease: SOOTHING_EASE }}
 				onClick={e => e.stopPropagation()}
 			>
-				<div className="sit-popup-head">
-					<div className="clu-dossier-head">
-						<div className="clu-dossier-title-row">
-							<h2 className="clu-dossier-name">{building.propertyName}</h2>
+				<div className="map-modal-head">
+					<div className="map-modal-head-info">
+						<div className="map-modal-title-row">
+							<h2 className="map-modal-title">{building.propertyName}</h2>
 							<span className="sit-status-pill" data-tone={meta.tone}>{meta.label}</span>
-							<span className="clu-counts">
-								<span className="clu-count-pill is-urgent">{building.urgentCount}</span>
-								<span className="clu-count-pill is-ongoing">{building.ongoingCount}</span>
-							</span>
 						</div>
-						<div className="clu-dossier-sub">
-							<span>{building.address}</span>
-							<span>·</span>
-							<span>{building.district}</span>
-							<span>·</span>
-							<span>{building.unitCount} {building.unitCount === 1 ? 'apartment' : 'apartments'}</span>
-						</div>
+						<p className="map-modal-sub">
+							{building.address} · {building.unitCount} {building.unitCount === 1 ? 'apartment' : 'apartments'}
+						</p>
 					</div>
 					<button
 						type="button"
 						className="sit-subway-close"
 						onClick={onClose}
-						aria-label="Close building dossier"
+						aria-label="Close property overview"
 					>
 						×
 					</button>
 				</div>
 
-				<div className="sit-popup-body clu-dossier-body">
-					{(sharedEmails.length > 0 || building.ownerNotes) ? (
-						<div className="clu-dossier-section">
-							<h3 className="clu-dossier-heading">Building Alerts & Owner Rules</h3>
-							<div className="clu-dossier-alerts">
-								{sharedEmails.map(em => (
-									<div key={em.id} className="clu-alert-row is-warning">
-										<span className="clu-alert-kind">
-											{em.shared ? 'Shared Building Email' : 'Unread Email'}
-										</span>
-										<span className="clu-alert-text">
-											{em.subject} — {em.fromName}
-										</span>
-									</div>
-								))}
-								{building.ownerNotes ? (
-									<div className="clu-note-block">
-										<span className="clu-note-label">Owner & Hausverwaltung</span>
-										<p className="clu-note-text">{building.ownerNotes}</p>
-									</div>
-								) : null}
+				{sharedEmails.length > 0 ? (
+					<div className="map-modal-alerts">
+						{sharedEmails.map(em => (
+							<div key={em.id} className="map-modal-alert-chip">
+								<span className="sit-status-pill" data-tone="assigned">Unread</span>
+								<span className="map-modal-alert-text">{em.subject}</span>
 							</div>
-						</div>
-					) : null}
+						))}
+					</div>
+				) : null}
 
-					{wings.map(([wingName, wingUnits]) => (
-						<div key={wingName} className="clu-dossier-section">
-							<h3 className="clu-dossier-heading">
-								{wings.length > 1 ? `${wingName} (${wingUnits.length})` : `Apartments (${wingUnits.length})`}
-							</h3>
-							{wingUnits[0]?.buildingNotes ? (
-								<p className="map-wing-note">{wingUnits[0].buildingNotes}</p>
-							) : null}
-							<div className="map-unit-list">
-								{wingUnits.map(unit => {
-									const uReg = classifyUnitRegion(unit)
-									const uMeta = regionMeta(uReg)
-									return (
-										<div key={unit.unitId} className="map-unit-card">
-											<div className="map-unit-head">
-												<div className="map-unit-id-group">
-													<span className="map-unit-badge" data-region={uReg}>{unit.aptCode}</span>
-													<div>
-														<div className="map-unit-title-row">
-															<span className="map-unit-name">{unit.unitName}</span>
-															<span className="sit-status-pill" data-tone={uMeta.tone}>{uMeta.label}</span>
-														</div>
-														{unit.floorLocation ? (
-															<p className="map-unit-floor">{unit.floorLocation}</p>
-														) : null}
-													</div>
+				<div className="map-modal-body">
+					<div className="map-unit-grid">
+						{sortedUnits.map(unit => {
+							const uReg = classifyUnitRegion(unit)
+							const uMeta = regionMeta(uReg)
+							const primarySit = unit.situations[0]
+							const isFocused = focusedUnitId === unit.unitId
+							return (
+								<div key={unit.unitId} className={`map-unit-card${isFocused ? ' is-focused' : ''}`}>
+									<div className="map-unit-head">
+										<div className="map-unit-id-group">
+											<span className="map-unit-badge" data-region={uReg}>{unit.aptCode}</span>
+											<div className="map-unit-heading">
+												<div className="map-unit-title-row">
+													<span className="map-unit-name">{unit.unitName}</span>
+													<span className="sit-status-pill" data-tone={uMeta.tone}>{uMeta.label}</span>
 												</div>
-												<div className="map-unit-right">
-													{unit.lock?.batteryLevel != null ? (
-														<span className={`clu-signal-dot ${unit.lock.critical ? 'is-critical' : 'is-info'}`}>
-															Lock {unit.lock.batteryLevel}%
-														</span>
-													) : null}
-													{unit.conflicts.length > 0 ? (
-														<span className="clu-signal-dot is-critical">Double booking</span>
-													) : null}
-													<span className="clu-counts">
-														<span className="clu-count-pill is-urgent">{unit.urgentCount}</span>
-														<span className="clu-count-pill is-ongoing">{unit.ongoingCount}</span>
-													</span>
-												</div>
-											</div>
-
-											<div className="map-unit-sits">
-												{unit.situations.map(sit => (
-													<div key={sit.id} className="map-sit-row">
-														<div className="map-sit-meta">
-															<span className="clu-sit-code">{sit.id}</span>
-															<span className="map-sit-title">{sit.title}</span>
-														</div>
-														<button
-															type="button"
-															className="clu-open-timeline-btn"
-															onClick={() => onOpenSituation(sit.id)}
-														>
-															Open Timeline →
-														</button>
-													</div>
-												))}
+												{unit.floorLocation ? (
+													<p className="map-unit-floor">{unit.floorLocation}</p>
+												) : null}
 											</div>
 										</div>
-									)
-								})}
-							</div>
-						</div>
-					))}
+										{primarySit ? (
+											<button
+												type="button"
+												className="map-open-unit-btn"
+												onClick={() => onOpenSituation(primarySit.id)}
+											>
+												Open →
+											</button>
+										) : null}
+									</div>
+
+									{(unit.lock?.critical || unit.conflicts.length > 0) ? (
+										<div className="map-unit-flags">
+											{unit.lock?.critical && unit.lock.batteryLevel != null ? (
+												<span className="clu-signal-dot is-critical">Lock {unit.lock.batteryLevel}%</span>
+											) : null}
+											{unit.conflicts.length > 0 ? (
+												<span className="clu-signal-dot is-critical">Double booking</span>
+											) : null}
+										</div>
+									) : null}
+
+									{unit.situations.length > 0 ? (
+										<ul className="map-unit-issues">
+											{unit.situations.map(sit => (
+												<li key={sit.id}>
+													<button
+														type="button"
+														className="map-issue-link"
+														onClick={() => onOpenSituation(sit.id)}
+													>
+														<span className="map-issue-dot" data-region={classifyUnitRegion(sit)} aria-hidden="true" />
+														<span className="map-issue-title">{sit.title}</span>
+													</button>
+												</li>
+											))}
+										</ul>
+									) : null}
+								</div>
+							)
+						})}
+					</div>
 				</div>
 			</motion.div>
 		</motion.div>
@@ -226,9 +201,8 @@ export function MapCanvasPage() {
 	const gridRef = useRef<HTMLDivElement>(null)
 	const [splitPct, setSplitPct] = useState<number>(DEFAULT_SPLIT)
 	const [dragging, setDragging] = useState(false)
-	const [cityView, setCityView] = useState<MapCityView>('Berlin')
-	const [highlightRegion, setHighlightRegion] = useState<UrgencyRegion | null>(null)
 	const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
+	const [focusedUnitId, setFocusedUnitId] = useState<string | null>(null)
 	const rawId = useId()
 	const dividerFilterId = `map-div-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
 
@@ -236,9 +210,10 @@ export function MapCanvasPage() {
 	useOpsLive(() => void refresh())
 
 	const buildings = useMemo(() => data?.buildings ?? [], [data])
+	const units = useMemo(() => data?.units ?? [], [data])
 
 	const unitsByBuilding = useMemo(() => {
-		const byId = new Map<string, PortfolioUnit>((data?.units ?? []).map(u => [u.unitId, u]))
+		const byId = new Map<string, PortfolioUnit>(units.map(u => [u.unitId, u]))
 		const out = new Map<string, PortfolioUnit[]>()
 		for (const b of buildings) {
 			out.set(
@@ -247,25 +222,18 @@ export function MapCanvasPage() {
 			)
 		}
 		return out
-	}, [data, buildings])
+	}, [units, buildings])
 
-	const cityTotals = useMemo(() => {
-		const stats = {
-			Berlin: { urgent: 0, ongoing: 0, count: 0 },
-			Vienna: { urgent: 0, ongoing: 0, count: 0 },
-		}
+	const buildingByUnitId = useMemo(() => {
+		const map = new Map<string, string>()
 		for (const b of buildings) {
-			if (b.city === 'Berlin' || b.city === 'Vienna') {
-				stats[b.city].urgent += b.urgentCount
-				stats[b.city].ongoing += b.ongoingCount
-				stats[b.city].count += 1
-			}
+			for (const uid of b.unitIds) map.set(uid, b.buildingId)
 		}
-		return stats
+		return map
 	}, [buildings])
 
 	const selectedBuilding = useMemo(
-		() => (selectedBuildingId ? (buildings.find(b => b.buildingId === selectedBuildingId) ?? null) : null),
+		() => buildings.find(b => b.buildingId === selectedBuildingId) ?? null,
 		[buildings, selectedBuildingId],
 	)
 
@@ -320,94 +288,57 @@ export function MapCanvasPage() {
 		window.location.assign(`/situations/${encodeURIComponent(id)}`)
 	}, [])
 
+	const handleSelectUnitFromPlot = useCallback((unit: PortfolioUnit) => {
+		const bId = buildingByUnitId.get(unit.unitId)
+		if (bId) {
+			setFocusedUnitId(unit.unitId)
+			setSelectedBuildingId(bId)
+		} else if (unit.situations[0]) {
+			openSituation(unit.situations[0].id)
+		}
+	}, [buildingByUnitId, openSituation])
+
 	return (
 		<MotionConfig reducedMotion="user">
 			<div className={`sit-canvas clu-canvas map-canvas${dragging ? ' is-resizing' : ''}`}>
-				<img
-					className="sit-canvas-sky"
-					src="/sky-backdrop.jpg"
-					alt=""
-					aria-hidden="true"
-					decoding="async"
-					fetchPriority="high"
-				/>
-
 				<div
 					ref={gridRef}
 					className="sit-split"
 					style={{ gridTemplateColumns: `minmax(0, ${splitPct}fr) 28px minmax(0, ${(100 - splitPct).toFixed(1)}fr)` }}
 				>
-					<section className="sit-col sit-col-timeline" aria-label="Portfolio building map">
-						<div className="clu-header map-header">
+					<section className="sit-col sit-col-timeline" aria-label="Portfolio priority plot and building map">
+						<div className="map-header">
 							<h1 className="sit-plot-title">Portfolio Map</h1>
-							<div className="sit-legend-box clu-legend-box map-controls-box" role="region" aria-label="Map city selector and priority legend">
-								<div className="sit-legend">
-									<button
-										type="button"
-										className={`clu-city-chip map-city-pill${cityView === 'Berlin' ? ' is-active' : ''}`}
-										onClick={() => setCityView('Berlin')}
-									>
-										<span>Berlin</span>
-										<span className="map-mini-count is-urgent">{cityTotals.Berlin.urgent}</span>
-										<span className="map-mini-count is-ongoing">{cityTotals.Berlin.ongoing}</span>
-									</button>
-									<button
-										type="button"
-										className={`clu-city-chip map-city-pill${cityView === 'Vienna' ? ' is-active' : ''}`}
-										onClick={() => setCityView('Vienna')}
-									>
-										<span>Vienna</span>
-										<span className="map-mini-count is-urgent">{cityTotals.Vienna.urgent}</span>
-										<span className="map-mini-count is-ongoing">{cityTotals.Vienna.ongoing}</span>
-									</button>
-									<button
-										type="button"
-										className={`clu-city-chip${cityView === 'all' ? ' is-active' : ''}`}
-										onClick={() => setCityView('all')}
-									>
-										All
-									</button>
-									<span className="clu-legend-sep" aria-hidden="true" />
-									{(['critical', 'elevated', 'routine'] as const).map(reg => (
-										<button
-											key={reg}
-											type="button"
-											className={`clu-region-chip${highlightRegion === reg ? ' is-active' : ''}`}
-											data-region={reg}
-											onMouseEnter={() => setHighlightRegion(reg)}
-											onMouseLeave={() => setHighlightRegion(null)}
-											onFocus={() => setHighlightRegion(reg)}
-											onBlur={() => setHighlightRegion(null)}
-										>
-											<span className="clu-region-dot" data-region={reg} aria-hidden="true" />
-											{reg === 'critical' ? 'Critical' : reg === 'elevated' ? 'Elevated' : 'Routine'}
-										</button>
-									))}
-									<span className="clu-legend-sep" aria-hidden="true" />
-									<span className="clu-legend-pill-note">
-										<span className="clu-count-pill is-urgent">!</span> Urgent
-									</span>
-									<span className="clu-legend-pill-note">
-										<span className="clu-count-pill is-ongoing">•</span> Pending
-									</span>
-								</div>
-							</div>
 						</div>
 
 						{error && !data ? (
 							<p className="sit-plot-notice" role="status">{error}</p>
 						) : null}
 
-						<div className="map-body">
-							<BuildingMap
-								buildings={buildings}
-								unitsByBuilding={unitsByBuilding}
-								cityView={cityView}
-								highlightRegion={highlightRegion}
-								selectedBuildingId={selectedBuildingId}
-								onSelectBuilding={b => setSelectedBuildingId(b.buildingId)}
-								onSelectCity={city => setCityView(city)}
-							/>
+						<div className="map-stack">
+							<div className="map-priority-panel" aria-label="Priority cluster plot">
+								<ClusterKnnPlot
+									units={units}
+									sharedLinks={data?.sharedLinks ?? []}
+									highlightRegion={null}
+									showSharedLabels={false}
+									compact
+									onSelectUnit={handleSelectUnitFromPlot}
+								/>
+							</div>
+
+							<div className="map-geo-panel">
+								<BuildingMap
+									buildings={buildings}
+									unitsByBuilding={unitsByBuilding}
+									highlightRegion={null}
+									selectedBuildingId={selectedBuildingId}
+									onSelectBuilding={b => {
+										setFocusedUnitId(null)
+										setSelectedBuildingId(b.buildingId)
+									}}
+								/>
+							</div>
 						</div>
 					</section>
 
@@ -454,12 +385,12 @@ export function MapCanvasPage() {
 							<g filter={`url(#${dividerFilterId})`}>
 								<path
 									className="sit-divider-stroke"
-									d="M 14.4 0 C 12.6 130, 15.8 270, 14.1 420 C 12.8 570, 15.6 730, 13.9 870 C 13.4 930, 14.3 970, 14.0 1000 C 14.8 965, 15.2 925, 15.0 870 C 16.4 730, 14.2 570, 15.3 420 C 16.6 270, 14.0 130, 14.4 0 Z"
+									d="M 14.0 8 C 11.8 180, 15.8 460, 13.0 740 C 12.2 860, 14.2 952, 13.9 992 C 15.3 952, 16.0 860, 15.9 740 C 17.5 460, 14.9 180, 14.0 8 Z"
 								/>
-							</g>
-							<g className="sit-divider-grip">
-								<line x1="10.2" y1="482" x2="10.2" y2="518" />
-								<line x1="17.8" y1="482" x2="17.8" y2="518" />
+								<path
+									className="sit-divider-grip"
+									d="M 8.5 480 L 8.5 520 M 19.5 485 L 19.5 515"
+								/>
 							</g>
 						</svg>
 					</div>
@@ -472,7 +403,11 @@ export function MapCanvasPage() {
 						<BuildingDossierPopup
 							building={selectedBuilding}
 							units={unitsByBuilding.get(selectedBuilding.buildingId) ?? []}
-							onClose={() => setSelectedBuildingId(null)}
+							focusedUnitId={focusedUnitId}
+							onClose={() => {
+								setSelectedBuildingId(null)
+								setFocusedUnitId(null)
+							}}
 							onOpenSituation={openSituation}
 						/>
 					) : null}

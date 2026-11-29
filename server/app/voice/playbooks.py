@@ -142,15 +142,13 @@ def build_call_suggestion(
     enable_llm: bool = True,
 ) -> dict[str, Any]:
     prioritized = prioritize_evidence(evidence)
-    valid_ids = {str(e["evidenceId"]) for e in prioritized}
+    valid_ids = {str(e["evidenceId"]) for e in prioritized[:8]}
     ts = now().isoformat()
 
     if enable_llm and settings.google_api_key and prioritized:
         llm = _gemini_suggestion(question, prioritized)
-        if llm is not None:
-            eids = [eid for eid in llm.get("evidenceIds", []) if eid in valid_ids]
-            if not eids:
-                eids = [str(e["evidenceId"]) for e in prioritized[:2]]
+        eids = list(dict.fromkeys(eid for eid in llm.get("evidenceIds", []) if eid in valid_ids)) if llm else []
+        if llm and eids:
             return {
                 "suggestionId": f"sug-{new_id()[:12]}",
                 "caseId": case_id,
@@ -164,7 +162,7 @@ def build_call_suggestion(
             }
 
     ranked = _rank_relevant_evidence(question, prioritized)
-    top = ranked[:2]
+    top = ranked[:1]
     summary = str(top[0]["excerpt"]) if top else "Scoped case record checked; no contradictory facts found."
     return {
         "suggestionId": f"sug-{new_id()[:12]}",
@@ -265,7 +263,7 @@ def _gemini_suggestion(
                 "instructions": (
                     "Generate one private staff call suggestion grounded only in the supplied evidence. "
                     "Prefer current equipment and repair records over older knowledge notes. "
-                    "Cite only provided evidenceIds."
+                    "Be direct, neutral, and concise. Use one short suggested reply. Skip filler and greetings. Cite only provided evidenceIds."
                 ),
                 "question": question,
                 "evidence": evidence[:8],

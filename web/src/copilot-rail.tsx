@@ -1,3 +1,4 @@
+import { CitationSource } from './citation-source'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { z } from 'zod'
@@ -194,7 +195,7 @@ export function CopilotRail({
 				{messages.map(msg => <div key={msg.id} className={'rag-bubble ' + msg.role + (msg.id === freshAnswerId ? ' item-fresh' : '')}>
 					<p>{msg.text}</p>
 					{msg.citations && msg.citations.length > 0 && <div className="rag-citations">
-						{msg.citations.map(c => <span key={c.id} className="rag-cite" title={c.excerpt}>{c.label}</span>)}
+						{msg.citations.map(c => <CitationSource key={c.id} className="rag-cite" citation={c} />)}
 					</div>}
 					{msg.nextStep && <p className="rag-next">Next: {msg.nextStep}</p>}
 				</div>)}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { classifyUnitRegion } from './ops-data'
 import type { PortfolioSharedLink, PortfolioUnit, UrgencyRegion } from './ops-data'
@@ -18,6 +18,24 @@ const REGION_LABEL: Record<UrgencyRegion, string> = {
 	critical: 'Critical',
 	elevated: 'Elevated',
 	routine: 'Routine',
+}
+
+const REGION_INDEX: Record<UrgencyRegion, number> = {
+	critical: 0,
+	elevated: 1,
+	routine: 2,
+}
+
+const REGION_RGBA: Record<number, [number, number, number, number]> = {
+	0: [184, 83, 76, 30],
+	1: [164, 115, 35, 28],
+	2: [55, 126, 100, 26],
+}
+
+const REGION_RGBA_ACTIVE: Record<number, [number, number, number, number]> = {
+	0: [184, 83, 76, 48],
+	1: [164, 115, 35, 44],
+	2: [55, 126, 100, 42],
 }
 
 const SOOTHING_EASE = [0.16, 1, 0.3, 1] as const
@@ -49,8 +67,8 @@ function buildAxisBounds(units: PortfolioUnit[]) {
 	}
 	const ps = units.map(u => u.priorityScore)
 	const us = units.map(u => u.urgencyScore)
-	const minP = Math.max(0, Math.floor((Math.min(...ps) - 4) / 4) * 4)
-	const maxP = Math.min(100, Math.ceil((Math.max(...ps) + 4) / 4) * 4)
+	const minP = Math.max(0, Math.floor((Math.min(...ps) - 5) / 5) * 5)
+	const maxP = Math.min(100, Math.ceil((Math.max(...ps) + 5) / 5) * 5)
 	const minU = Math.max(0, Math.floor((Math.min(...us) - 5) / 5) * 5)
 	const maxU = Math.min(100, Math.ceil((Math.max(...us) + 5) / 5) * 5)
 	return {
@@ -64,6 +82,7 @@ function buildAxisBounds(units: PortfolioUnit[]) {
 function layoutUnits(
 	units: PortfolioUnit[],
 	bounds: { minP: number; maxP: number; minU: number; maxU: number },
+	compact: boolean,
 ): PlacedUnit[] {
 	if (!units.length) return []
 	const spanP = bounds.maxP - bounds.minP
@@ -77,22 +96,29 @@ function layoutUnits(
 			region: classifyUnitRegion(unit),
 			shortCaption,
 			signals: buildUnitSignals(unit),
-			xRatio: Math.max(0.06, Math.min(0.94, (unit.priorityScore - bounds.minP) / spanP)),
-			yRatio: Math.max(0.07, Math.min(0.93, 1 - (unit.urgencyScore - bounds.minU) / spanU)),
+			xRatio: Math.max(0.08, Math.min(0.92, (unit.priorityScore - bounds.minP) / spanP)),
+			yRatio: Math.max(0.14, Math.min(0.86, 1 - (unit.urgencyScore - bounds.minU) / spanU)),
 		}
 	})
 
-	for (let iter = 0; iter < 20; iter += 1) {
+	const minDx = compact ? 0.115 : 0.11
+	const minDy = compact ? 0.22 : 0.155
+	for (let iter = 0; iter < 24; iter += 1) {
 		for (let i = 0; i < nodes.length; i += 1) {
 			for (let j = i + 1; j < nodes.length; j += 1) {
 				const dx = nodes[j].xRatio - nodes[i].xRatio
 				const dy = nodes[j].yRatio - nodes[i].yRatio
-				if (Math.abs(dx) < 0.115 && Math.abs(dy) < 0.15) {
+				if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
 					const pushX = dx === 0
-						? (i % 2 === 0 ? 0.032 : -0.032)
-						: Math.sign(dx) * (0.115 - Math.abs(dx)) * 0.48
-					nodes[i].xRatio = Math.max(0.06, Math.min(0.94, nodes[i].xRatio - pushX))
-					nodes[j].xRatio = Math.max(0.06, Math.min(0.94, nodes[j].xRatio + pushX))
+						? (i % 2 === 0 ? 0.036 : -0.036)
+						: Math.sign(dx) * (minDx - Math.abs(dx)) * 0.5
+					const pushY = dy === 0
+						? (i % 2 === 0 ? 0.025 : -0.025)
+						: Math.sign(dy) * (minDy - Math.abs(dy)) * 0.28
+					nodes[i].xRatio = Math.max(0.08, Math.min(0.92, nodes[i].xRatio - pushX))
+					nodes[j].xRatio = Math.max(0.08, Math.min(0.92, nodes[j].xRatio + pushX))
+					nodes[i].yRatio = Math.max(0.14, Math.min(0.86, nodes[i].yRatio - pushY))
+					nodes[j].yRatio = Math.max(0.14, Math.min(0.86, nodes[j].yRatio + pushY))
 				}
 			}
 		}
@@ -101,39 +127,100 @@ function layoutUnits(
 	return nodes
 }
 
-function buildHorizontalBrushPath(x0: number, x1: number, y: number): string {
-	const len = Math.max(40, x1 - x0)
-	const xTip = x1 + Math.min(26, len * 0.032)
-	return [
-		`M ${(x0 - 8).toFixed(1)} ${(y + 1.4).toFixed(1)}`,
-		`C ${(x0 + len * 0.09).toFixed(1)} ${(y - 3.6).toFixed(1)}, ${(x0 + len * 0.34).toFixed(1)} ${(y - 3.9).toFixed(1)}, ${(x0 + len * 0.62).toFixed(1)} ${(y - 2.3).toFixed(1)}`,
-		`C ${(x0 + len * 0.82).toFixed(1)} ${(y - 1.2).toFixed(1)}, ${(x1 - len * 0.04).toFixed(1)} ${(y - 1.5).toFixed(1)}, ${xTip.toFixed(1)} ${(y - 0.3).toFixed(1)}`,
-		`C ${(x1 - len * 0.05).toFixed(1)} ${(y + 1.1).toFixed(1)}, ${(x0 + len * 0.78).toFixed(1)} ${(y + 2.4).toFixed(1)}, ${(x0 + len * 0.54).toFixed(1)} ${(y + 2.6).toFixed(1)}`,
-		`C ${(x0 + len * 0.28).toFixed(1)} ${(y + 2.8).toFixed(1)}, ${(x0 + len * 0.08).toFixed(1)} ${(y + 3.5).toFixed(1)}, ${(x0 - 8).toFixed(1)} ${(y + 1.4).toFixed(1)}`,
-		'Z',
-	].join(' ')
-}
+function drawKnnField(
+	canvas: HTMLCanvasElement,
+	plotW: number,
+	plotH: number,
+	points: Array<{ px: number; py: number; region: UrgencyRegion }>,
+	highlightRegion: UrgencyRegion | null,
+) {
+	const gw = Math.max(120, Math.min(280, Math.round(plotW / 2)))
+	const gh = Math.max(72, Math.min(180, Math.round(plotH / 2)))
+	if (canvas.width !== gw || canvas.height !== gh) {
+		canvas.width = gw
+		canvas.height = gh
+	}
+	const ctx = canvas.getContext('2d')
+	if (!ctx) return
+	ctx.clearRect(0, 0, gw, gh)
+	if (!points.length) return
 
-function buildVerticalBrushPath(x: number, yBottom: number, yTop: number): string {
-	const len = Math.max(40, yBottom - yTop)
-	const yTip = yTop - Math.min(24, len * 0.035)
-	return [
-		`M ${(x - 1.5).toFixed(1)} ${(yBottom + 8).toFixed(1)}`,
-		`C ${(x - 3.8).toFixed(1)} ${(yBottom - len * 0.1).toFixed(1)}, ${(x - 3.2).toFixed(1)} ${(yBottom - len * 0.36).toFixed(1)}, ${(x - 2.1).toFixed(1)} ${(yBottom - len * 0.64).toFixed(1)}`,
-		`C ${(x - 1.2).toFixed(1)} ${(yBottom - len * 0.83).toFixed(1)}, ${(x - 1.4).toFixed(1)} ${(yTop + len * 0.05).toFixed(1)}, ${(x + 0.2).toFixed(1)} ${yTip.toFixed(1)}`,
-		`C ${(x + 1.2).toFixed(1)} ${(yTop + len * 0.06).toFixed(1)}, ${(x + 2.4).toFixed(1)} ${(yBottom - len * 0.8).toFixed(1)}, ${(x + 2.5).toFixed(1)} ${(yBottom - len * 0.56).toFixed(1)}`,
-		`C ${(x + 2.7).toFixed(1)} ${(yBottom - len * 0.3).toFixed(1)}, ${(x + 3.4).toFixed(1)} ${(yBottom - len * 0.09).toFixed(1)}, ${(x - 1.5).toFixed(1)} ${(yBottom + 8).toFixed(1)}`,
-		'Z',
-	].join(' ')
-}
+	const sx = gw / Math.max(1, plotW)
+	const sy = gh / Math.max(1, plotH)
+	const pts = points.map(p => ({
+		x: p.px * sx,
+		y: p.py * sy,
+		cls: REGION_INDEX[p.region],
+	}))
+	const k = Math.min(3, pts.length)
+	const classes = new Uint8Array(gw * gh)
+	const highlightIdx = highlightRegion ? REGION_INDEX[highlightRegion] : -1
 
-function buildOriginDabPath(x: number, y: number): string {
-	return [
-		`M ${(x - 5.5).toFixed(1)} ${(y + 1.5).toFixed(1)}`,
-		`C ${(x - 2.5).toFixed(1)} ${(y - 4.2).toFixed(1)}, ${(x + 4.8).toFixed(1)} ${(y - 4.5).toFixed(1)}, ${(x + 6.4).toFixed(1)} ${(y - 0.6).toFixed(1)}`,
-		`C ${(x + 4.2).toFixed(1)} ${(y + 4.4).toFixed(1)}, ${(x - 2.2).toFixed(1)} ${(y + 5.1).toFixed(1)}, ${(x - 5.5).toFixed(1)} ${(y + 1.5).toFixed(1)}`,
-		'Z',
-	].join(' ')
+	const d0 = new Float32Array(k)
+	const c0 = new Uint8Array(k)
+
+	for (let y = 0; y < gh; y += 1) {
+		const py = y + 0.5
+		for (let x = 0; x < gw; x += 1) {
+			const px = x + 0.5
+			for (let m = 0; m < k; m += 1) {
+				d0[m] = 1e12
+				c0[m] = 0
+			}
+			for (let i = 0; i < pts.length; i += 1) {
+				const dx = px - pts[i].x
+				const dy = py - pts[i].y
+				const distSq = dx * dx + dy * dy
+				if (distSq < d0[k - 1]) {
+					let pos = k - 1
+					while (pos > 0 && distSq < d0[pos - 1]) {
+						d0[pos] = d0[pos - 1]
+						c0[pos] = c0[pos - 1]
+						pos -= 1
+					}
+					d0[pos] = distSq
+					c0[pos] = pts[i].cls
+				}
+			}
+			let w0 = 0
+			let w1 = 0
+			let w2 = 0
+			for (let m = 0; m < k; m += 1) {
+				const w = 1 / (d0[m] + 18)
+				if (c0[m] === 0) w0 += w
+				else if (c0[m] === 1) w1 += w
+				else w2 += w
+			}
+			classes[y * gw + x] = w0 >= w1 && w0 >= w2 ? 0 : w1 >= w2 ? 1 : 2
+		}
+	}
+
+	const img = ctx.createImageData(gw, gh)
+	const data = img.data
+	for (let y = 0; y < gh; y += 1) {
+		for (let x = 0; x < gw; x += 1) {
+			const idx = y * gw + x
+			const cls = classes[idx]
+			const isBoundary =
+				(x + 1 < gw && classes[idx + 1] !== cls)
+				|| (y + 1 < gh && classes[idx + gw] !== cls)
+			const off = idx * 4
+			if (isBoundary) {
+				data[off] = 17
+				data[off + 1] = 28
+				data[off + 2] = 46
+				data[off + 3] = 54
+			} else {
+				const rgba = highlightIdx === cls ? REGION_RGBA_ACTIVE[cls] : REGION_RGBA[cls]
+				const dimFactor = highlightIdx !== -1 && highlightIdx !== cls ? 0.35 : 1
+				data[off] = rgba[0]
+				data[off + 1] = rgba[1]
+				data[off + 2] = rgba[2]
+				data[off + 3] = Math.round(rgba[3] * dimFactor)
+			}
+		}
+	}
+	ctx.putImageData(img, 0, 0)
 }
 
 export function ClusterKnnPlot({
@@ -141,19 +228,20 @@ export function ClusterKnnPlot({
 	sharedLinks,
 	highlightRegion,
 	showSharedLabels,
+	compact = false,
 	onSelectUnit,
 }: {
 	units: PortfolioUnit[]
 	sharedLinks: PortfolioSharedLink[]
 	highlightRegion: UrgencyRegion | null
 	showSharedLabels: boolean
+	compact?: boolean
 	onSelectUnit: (unit: PortfolioUnit) => void
 }) {
 	const stageRef = useRef<HTMLDivElement>(null)
+	const canvasRef = useRef<HTMLCanvasElement>(null)
 	const [size, setSize] = useState<Size>({ width: 0, height: 0 })
 	const [hoveredId, setHoveredId] = useState<string | null>(null)
-	const rawId = useId()
-	const filterId = `clu-brush-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`
 
 	useEffect(() => {
 		const el = stageRef.current
@@ -171,59 +259,25 @@ export function ClusterKnnPlot({
 	}, [])
 
 	const bounds = useMemo(() => buildAxisBounds(units), [units])
-	const layout = useMemo(() => layoutUnits(units, bounds), [units, bounds])
+	const layout = useMemo(() => layoutUnits(units, bounds, compact), [units, bounds, compact])
 
 	const width = size.width
 	const height = size.height
-	const ready = width >= 140 && height >= 140
+	const ready = width >= 140 && height >= 120
 
-	const padLeft = Math.max(62, Math.min(80, Math.round(width * 0.085)))
-	const padRight = Math.max(24, Math.min(42, Math.round(width * 0.042)))
-	const padTop = Math.max(30, Math.min(44, Math.round(height * 0.06)))
-	const padBottom = Math.max(54, Math.min(68, Math.round(height * 0.095)))
+	const padLeft = compact ? 18 : 28
+	const padRight = compact ? 18 : 28
+	const padTop = compact ? 24 : 30
+	const padBottom = compact ? 24 : 30
 
 	const originX = padLeft
-	const originY = Math.max(padTop + 40, height - padBottom)
 	const endX = Math.max(originX + 40, width - padRight)
 	const topY = padTop
+	const bottomY = Math.max(topY + 40, height - padBottom)
 	const plotW = endX - originX
-	const plotH = originY - topY
-
-	const yForUrgency = (u: number) => {
-		const ratio = Math.max(0, Math.min(1, 1 - (u - bounds.minU) / (bounds.maxU - bounds.minU)))
-		return ratio * plotH
-	}
-
-	const criticalBottom = yForUrgency(64)
-	const elevatedBottom = yForUrgency(50)
-
-	const bands = [
-		{ region: 'critical' as const, label: 'Critical', top: 0, height: Math.max(0, criticalBottom) },
-		{ region: 'elevated' as const, label: 'Elevated', top: criticalBottom, height: Math.max(0, elevatedBottom - criticalBottom) },
-		{ region: 'routine' as const, label: 'Routine', top: elevatedBottom, height: Math.max(0, plotH - elevatedBottom) },
-	]
-
-	const xTicks = useMemo(() => {
-		const count = 5
-		return Array.from({ length: count }, (_, idx) => {
-			const ratio = idx / (count - 1)
-			return {
-				value: Math.round(bounds.minP + ratio * (bounds.maxP - bounds.minP)),
-				x: originX + ratio * plotW,
-			}
-		})
-	}, [bounds.minP, bounds.maxP, originX, plotW])
-
-	const yTicks = useMemo(() => {
-		const count = 5
-		return Array.from({ length: count }, (_, idx) => {
-			const ratio = idx / (count - 1)
-			return {
-				value: Math.round(bounds.maxU - ratio * (bounds.maxU - bounds.minU)),
-				y: topY + ratio * plotH,
-			}
-		})
-	}, [bounds.minU, bounds.maxU, topY, plotH])
+	const plotH = bottomY - topY
+	const midX = originX + plotW / 2
+	const midY = topY + plotH / 2
 
 	const placed = useMemo(() => {
 		return layout.map(node => ({
@@ -232,6 +286,12 @@ export function ClusterKnnPlot({
 			py: node.yRatio * plotH,
 		}))
 	}, [layout, plotW, plotH])
+
+	useEffect(() => {
+		const canvas = canvasRef.current
+		if (!canvas || !ready) return
+		drawKnnField(canvas, plotW, plotH, placed, highlightRegion)
+	}, [ready, plotW, plotH, placed, highlightRegion])
 
 	const placedLinks = useMemo(() => {
 		const byUnit = new Map(placed.map(p => [p.unit.unitId, p]))
@@ -249,38 +309,16 @@ export function ClusterKnnPlot({
 				const dx = bx - ax
 				const dy = by - ay
 				const len = Math.hypot(dx, dy) || 1
-				const offset = Math.min(92, Math.max(54, len * 0.34))
-				const others = placed.filter(p => p.unit.unitId !== a.unit.unitId && p.unit.unitId !== b.unit.unitId)
-				const minDistToOthers = (px: number, py: number) => {
-					if (!others.length) return 999
-					return Math.min(...others.map(o => Math.hypot((originX + o.px) - px, (topY + o.py) - py)))
-				}
-				const c1x = mx - (dy / len) * offset
-				const c1y = my + (dx / len) * offset
-				const c2x = mx + (dy / len) * offset
-				const c2y = my - (dx / len) * offset
-				const m1x = (ax + 2 * c1x + bx) / 4
-				const m1y = (ay + 2 * c1y + by) / 4
-				const m2x = (ax + 2 * c2x + bx) / 4
-				const m2y = (ay + 2 * c2y + by) / 4
-				const useSecond = minDistToOthers(m2x, m2y) > minDistToOthers(m1x, m1y)
-				const cx = useSecond ? c2x : c1x
-				const cy = useSecond ? c2y : c1y
-				const midX = useSecond ? m2x : m1x
-				const midY = useSecond ? m2y : m1y
-				const bendsRight = cx > mx + 12
-				const bendsLeft = cx < mx - 12
-				const labelAnchor: 'start' | 'end' | 'middle' = bendsRight ? 'start' : bendsLeft ? 'end' : 'middle'
-				const lx = bendsRight ? midX + 10 : bendsLeft ? midX - 10 : midX
-				const ly = midY - 8
+				const offset = Math.min(64, Math.max(36, len * 0.28))
+				const cx = mx - (dy / len) * offset
+				const cy = my + (dx / len) * offset
+				const midCurveX = (ax + 2 * cx + bx) / 4
+				const midCurveY = (ay + 2 * cy + by) / 4
 				return {
 					...link,
 					path: `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)}, ${bx.toFixed(1)} ${by.toFixed(1)}`,
-					lx,
-					ly,
-					labelAnchor,
-					aRegion: a.region,
-					bRegion: b.region,
+					lx: midCurveX,
+					ly: midCurveY - 8,
 				}
 			})
 			.filter((item): item is NonNullable<typeof item> => item !== null)
@@ -296,8 +334,11 @@ export function ClusterKnnPlot({
 		return set
 	}, [hoveredId, placedLinks])
 
+	const xTickPositions = [0.25, 0.75].map(r => originX + r * plotW)
+	const yTickPositions = [0.25, 0.75].map(r => topY + r * plotH)
+
 	return (
-		<div ref={stageRef} className="clu-plot-stage">
+		<div ref={stageRef} className={`clu-plot-stage${compact ? ' is-compact' : ''}`}>
 			{ready ? (
 				<>
 					<motion.div
@@ -305,24 +346,9 @@ export function ClusterKnnPlot({
 						style={{ left: `${originX}px`, top: `${topY}px`, width: `${plotW}px`, height: `${plotH}px` }}
 						initial={{ opacity: 0 }}
 						animate={{ opacity: 1 }}
-						transition={{ duration: 0.65, ease: SOOTHING_EASE }}
+						transition={{ duration: 0.55, ease: SOOTHING_EASE }}
 					>
-						{bands.map(band => {
-							const active = highlightRegion === band.region
-							const dimmed = highlightRegion !== null && highlightRegion !== band.region
-							return (
-								<div
-									key={band.region}
-									className={`clu-band${active ? ' is-active' : ''}${dimmed ? ' is-dimmed' : ''}`}
-									data-region={band.region}
-									style={{ top: `${band.top.toFixed(1)}px`, height: `${band.height.toFixed(1)}px` }}
-								>
-									{band.height >= 42 ? (
-										<span className="clu-band-label">{band.label}</span>
-									) : null}
-								</div>
-							)
-						})}
+						<canvas ref={canvasRef} className="clu-knn-canvas" aria-hidden="true" />
 					</motion.div>
 
 					<svg
@@ -331,26 +357,16 @@ export function ClusterKnnPlot({
 						height={height}
 						viewBox={`0 0 ${width} ${height}`}
 						role="img"
-						aria-label="Portfolio cluster map: Urgency on vertical axis, Priority on horizontal axis"
+						aria-label="Priority and urgency KNN cluster plot"
 					>
-						<defs>
-							<filter id={filterId} x="-6%" y="-6%" width="112%" height="112%">
-								<feTurbulence
-									type="fractalNoise"
-									baseFrequency="0.028 0.085"
-									numOctaves={3}
-									seed={7}
-									result="noise"
-								/>
-								<feDisplacementMap
-									in="SourceGraphic"
-									in2="noise"
-									scale={1.8}
-									xChannelSelector="R"
-									yChannelSelector="G"
-								/>
-							</filter>
-						</defs>
+						<g className="clu-crosshair-grid" aria-hidden="true">
+							{xTickPositions.map((tx, idx) => (
+								<line key={`vx-${idx}`} className="clu-cross-guide" x1={tx} y1={topY + 6} x2={tx} y2={bottomY - 6} />
+							))}
+							{yTickPositions.map((ty, idx) => (
+								<line key={`hy-${idx}`} className="clu-cross-guide" x1={originX + 6} y1={ty} x2={endX - 6} y2={ty} />
+							))}
+						</g>
 
 						{placedLinks.length > 0 ? (
 							<g className="clu-shared-links" aria-hidden="true">
@@ -363,10 +379,10 @@ export function ClusterKnnPlot({
 												className={`clu-shared-arc${relatedHover || showSharedLabels ? ' is-active' : ''}`}
 												d={link.path}
 												initial={{ pathLength: 0, opacity: 0 }}
-												animate={{ pathLength: 1, opacity: relatedHover || showSharedLabels ? 0.96 : 0.42 }}
+												animate={{ pathLength: 1, opacity: relatedHover || showSharedLabels ? 0.92 : 0.34 }}
 												transition={{
-													pathLength: { duration: 0.85, delay: 0.3 + idx * 0.12, ease: SOOTHING_EASE },
-													opacity: { duration: 0.24 },
+													pathLength: { duration: 0.75, delay: 0.25 + idx * 0.1, ease: SOOTHING_EASE },
+													opacity: { duration: 0.22 },
 												}}
 											/>
 											{showLabel ? (
@@ -374,10 +390,10 @@ export function ClusterKnnPlot({
 													className="clu-shared-label"
 													x={link.lx}
 													y={link.ly}
-													textAnchor={link.labelAnchor}
+													textAnchor="middle"
 													initial={{ opacity: 0, y: 4 }}
 													animate={{ opacity: 1, y: 0 }}
-													transition={{ duration: 0.24, ease: SOOTHING_EASE }}
+													transition={{ duration: 0.22, ease: SOOTHING_EASE }}
 												>
 													{link.label}
 												</motion.text>
@@ -388,67 +404,28 @@ export function ClusterKnnPlot({
 							</g>
 						) : null}
 
-						<g filter={`url(#${filterId})`}>
-							<path
-								className="sit-plot-brush-axis sit-plot-brush-y"
-								d={buildVerticalBrushPath(originX, originY, topY)}
-							/>
-							<path
-								className="sit-plot-brush-axis sit-plot-brush-x"
-								d={buildHorizontalBrushPath(originX, endX, originY)}
-							/>
-							{yTicks.map(tick => (
-								<path
-									key={`yt-${tick.value}`}
-									className="sit-plot-tick-stroke"
-									d={`M ${(originX - 10).toFixed(1)} ${tick.y.toFixed(1)} L ${(originX - 1).toFixed(1)} ${tick.y.toFixed(1)}`}
-								/>
-							))}
-							{xTicks.map(tick => (
-								<path
-									key={`xt-${tick.value}`}
-									className="sit-plot-tick-stroke"
-									d={`M ${tick.x.toFixed(1)} ${(originY + 2).toFixed(1)} L ${tick.x.toFixed(1)} ${(originY + 10).toFixed(1)}`}
-								/>
-							))}
-							<motion.path
-								className="sit-plot-origin-dab"
-								d={buildOriginDabPath(originX, originY)}
-								initial={{ scale: 0, opacity: 0 }}
-								animate={{ scale: 1, opacity: 0.96 }}
-								transition={{ duration: 0.45, delay: 0.08, ease: SOOTHING_EASE }}
-								style={{ transformOrigin: `${originX}px ${originY}px` }}
-							/>
+						<g className="clu-crosshair-axes" aria-hidden="true">
+							<line className="clu-cross-axis" x1={midX} y1={topY + 2} x2={midX} y2={bottomY - 2} />
+							<line className="clu-cross-axis" x1={originX + 2} y1={midY} x2={endX - 2} y2={midY} />
+							<path className="clu-cross-arrow" d={`M ${midX - 4} ${topY + 8} L ${midX} ${topY + 2} L ${midX + 4} ${topY + 8}`} />
+							<path className="clu-cross-arrow" d={`M ${midX - 4} ${bottomY - 8} L ${midX} ${bottomY - 2} L ${midX + 4} ${bottomY - 8}`} />
+							<path className="clu-cross-arrow" d={`M ${originX + 8} ${midY - 4} L ${originX + 2} ${midY} L ${originX + 8} ${midY + 4}`} />
+							<path className="clu-cross-arrow" d={`M ${endX - 8} ${midY - 4} L ${endX - 2} ${midY} L ${endX - 8} ${midY + 4}`} />
+							<circle className="clu-cross-origin" cx={midX} cy={midY} r="3.6" />
 						</g>
 
-						<g className="sit-plot-labels">
-							<text className="sit-plot-axis-title" x={originX - 14} y={topY - 12} textAnchor="end">
-								Urgency
+						<g className="clu-cross-labels" aria-hidden="true">
+							<text className="clu-cross-axis-label" x={midX} y={topY - 8} textAnchor="middle">
+								Urgent ↑
 							</text>
-							{yTicks.map(tick => (
-								<text
-									key={`yl-${tick.value}`}
-									className="sit-plot-tick-label"
-									x={originX - 16}
-									y={tick.y + 4}
-									textAnchor="end"
-								>
-									{tick.value}
-								</text>
-							))}
-							{xTicks.map(tick => (
-								<text
-									key={`xl-${tick.value}`}
-									className="sit-plot-tick-label"
-									x={tick.x}
-									y={originY + 26}
-									textAnchor="middle"
-								>
-									{tick.value}
-								</text>
-							))}
-							<text className="sit-plot-axis-title" x={endX} y={originY + 44} textAnchor="end">
-								Priority
+							<text className="clu-cross-axis-label" x={midX} y={bottomY + 15} textAnchor="middle">
+								Routine ↓
+							</text>
+							<text className="clu-cross-axis-label" x={originX + 12} y={midY + 15} textAnchor="start">
+								← Lower priority
+							</text>
+							<text className="clu-cross-axis-label" x={endX - 12} y={midY + 15} textAnchor="end">
+								High priority →
 							</text>
 						</g>
 					</svg>
@@ -461,9 +438,9 @@ export function ClusterKnnPlot({
 							const isHovered = hoveredId === node.unit.unitId
 							const isLinkedPartner = linkedPartnerIds.has(node.unit.unitId)
 							const isDimmed = highlightRegion !== null && highlightRegion !== node.region
-							const flipBelow = node.yRatio < 0.28
+							const flipBelow = node.yRatio < 0.36
+							const alignTipX = node.xRatio < 0.22 ? '-16%' : node.xRatio > 0.78 ? '-84%' : '-50%'
 							const topSit = node.unit.situations[0]
-							const criticalSignals = node.signals.filter(s => s.kind === 'critical')
 							return (
 								<div
 									key={node.unit.unitId}
@@ -477,32 +454,19 @@ export function ClusterKnnPlot({
 										className="clu-node-btn"
 										data-region={node.region}
 										aria-label={`${node.unit.unitName}, ${node.unit.city}: ${node.unit.urgentCount} urgent, ${node.unit.ongoingCount} ongoing`}
-										initial={{ opacity: 0, scale: 0.56, y: 12 }}
+										initial={{ opacity: 0, scale: 0.56, y: 10 }}
 										animate={{ opacity: 1, scale: 1, y: 0 }}
-										transition={{ ...SOFT_SPRING, delay: 0.16 + index * 0.045 }}
-										whileHover={{ y: -4, scale: 1.07 }}
+										transition={{ ...SOFT_SPRING, delay: 0.1 + index * 0.035 }}
+										whileHover={{ y: -3, scale: 1.07 }}
 										whileTap={{ scale: 0.95 }}
 										onFocus={() => setHoveredId(node.unit.unitId)}
 										onBlur={() => setHoveredId(null)}
 										onClick={() => onSelectUnit(node.unit)}
 									>
-										<span className="clu-counts" aria-hidden="true">
-											<span className="clu-count-pill is-urgent">{node.unit.urgentCount}</span>
-											<span className="clu-count-pill is-ongoing">{node.unit.ongoingCount}</span>
-										</span>
-										<span className="clu-apt-circle" data-region={node.region}>
+										<span className={`clu-apt-circle${compact ? ' is-compact' : ''}`} data-region={node.region}>
 											{node.unit.aptCode}
 										</span>
 										<span className="clu-apt-caption">{node.shortCaption}</span>
-										{criticalSignals.length > 0 ? (
-											<span className="clu-signal-row" aria-hidden="true">
-												{criticalSignals.map(sig => (
-													<span key={sig.label} className={`clu-signal-dot is-${sig.kind}`}>
-														{sig.label}
-													</span>
-												))}
-											</span>
-										) : null}
 									</motion.button>
 
 									<AnimatePresence>
@@ -510,14 +474,14 @@ export function ClusterKnnPlot({
 											<motion.div
 												className={`clu-tip${flipBelow ? ' is-below' : ''}`}
 												role="tooltip"
-												initial={{ opacity: 0, x: '-50%', y: flipBelow ? -6 : 6, scale: 0.94 }}
-												animate={{ opacity: 1, x: '-50%', y: 0, scale: 1 }}
-												exit={{ opacity: 0, x: '-50%', y: flipBelow ? -4 : 4, scale: 0.95 }}
+												initial={{ opacity: 0, x: alignTipX, y: flipBelow ? -6 : 6, scale: 0.94 }}
+												animate={{ opacity: 1, x: alignTipX, y: 0, scale: 1 }}
+												exit={{ opacity: 0, x: alignTipX, y: flipBelow ? -4 : 4, scale: 0.95 }}
 												transition={{ duration: 0.22, ease: SOOTHING_EASE }}
 											>
 												<div className="clu-tip-top">
 													<span className="clu-tip-unit">
-														{node.unit.city} · {node.unit.buildingWing}
+														{node.unit.city} · {node.unit.propertyName}
 													</span>
 													<span
 														className="sit-status-pill"

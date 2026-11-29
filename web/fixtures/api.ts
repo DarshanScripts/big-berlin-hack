@@ -83,7 +83,7 @@ export function createFixtureApi() {
 
 	function handle(method: string, url: URL, body: unknown): FixtureResponse {
 		const path = url.pathname
-		const [, , area, resource, recordId, operation] = path.split('/')
+		const [, , area, resource, recordId, operation, evidenceId, suffix] = path.split('/')
 		const data = body && typeof body === 'object' ? body : {}
 		const requestId = 'requestId' in data && typeof data.requestId === 'string' ? data.requestId : undefined
 		const fingerprint = JSON.stringify({ path, body })
@@ -170,6 +170,14 @@ export function createFixtureApi() {
 			if (!item || resource !== 'cases') return failure(404, 'Case not found.')
 			if (area === 'guest' && item.caseId === 'case-s01') return failure(404, 'Case not found.')
 			if (method === 'GET' && !operation) return accepted(200, area === 'guest' ? guestProjection(item) : item)
+			if (method === 'GET' && area === 'ops' && operation === 'evidence' && evidenceId && suffix === 'source') {
+				const evidence = item.evidence.find(entry => entry.evidenceId === decodeURIComponent(evidenceId))
+				if (!evidence) return failure(404, 'Evidence not found.')
+				return accepted(200, {
+					text: evidence.sourceRecordId + '\n\n' + evidence.excerpt,
+					passages: [evidence.excerpt], excerptOnly: false,
+				})
+			}
 			if (method === 'POST' && area === 'guest' && operation === 'turns' && 'text' in data && typeof data.text === 'string') {
 				item.messages.push({ messageId: id(), direction: 'inbound', text: data.text, occurredAt: now() })
 				if (item.status !== 'closed' && /^(?:the )?(?:internet is working again|service is back|connection is working)[.!]?$/i.test(data.text)) {

@@ -21,7 +21,7 @@ const shortDateFmt = new Intl.DateTimeFormat('en-GB', {
 })
 
 const SOOTHING_EASE = [0.16, 1, 0.3, 1] as const
-const SOFT_SPRING = { type: 'spring' as const, stiffness: 175, damping: 23, mass: 1.0 }
+const SOFT_SPRING = { type: 'spring' as const, stiffness: 185, damping: 24, mass: 0.96 }
 
 function resolveSpeaker(ev: AnnotatedPlotEvent): { isStaff: boolean; name: string; role: string } {
 	const t = ev.title.toLowerCase()
@@ -65,12 +65,12 @@ function HorizontalBrushDivider({ filterId }: { filterId: string }) {
 			initial={{ scaleX: 0, opacity: 0 }}
 			animate={{ scaleX: 1, opacity: 1 }}
 			exit={{ scaleX: 0, opacity: 0 }}
-			transition={{ duration: 0.6, ease: SOOTHING_EASE }}
+			transition={{ duration: 0.56, ease: SOOTHING_EASE }}
 			style={{ transformOrigin: 'left center' }}
 		>
 			<svg
 				className="sit-hdivider-svg"
-				viewBox="0 0 1000 16"
+				viewBox="0 0 1000 14"
 				preserveAspectRatio="none"
 			>
 				<defs>
@@ -85,7 +85,7 @@ function HorizontalBrushDivider({ filterId }: { filterId: string }) {
 						<feDisplacementMap
 							in="SourceGraphic"
 							in2="noise"
-							scale={1.6}
+							scale={1.3}
 							xChannelSelector="R"
 							yChannelSelector="G"
 						/>
@@ -94,7 +94,7 @@ function HorizontalBrushDivider({ filterId }: { filterId: string }) {
 				<g filter={`url(#${filterId})`}>
 					<path
 						className="sit-hdivider-stroke"
-						d="M 6 8.2 C 190 6.2, 460 10.2, 740 7.4 C 860 6.5, 950 8.6, 994 8.0 C 950 9.4, 860 9.8, 740 9.6 C 460 11.2, 190 8.8, 6 8.2 Z"
+						d="M 6 7.2 C 190 5.6, 460 8.8, 740 6.6 C 860 5.9, 950 7.4, 994 7.0 C 950 8.1, 860 8.4, 740 8.2 C 460 9.6, 190 7.8, 6 7.2 Z"
 					/>
 				</g>
 			</svg>
@@ -126,10 +126,10 @@ function ChatDetailView({
 			className="sit-chat-view"
 			role="log"
 			aria-label="Conversation trace"
-			initial={{ opacity: 0, y: 10 }}
+			initial={{ opacity: 0, y: 8 }}
 			animate={{ opacity: 1, y: 0 }}
 			exit={{ opacity: 0, y: -6 }}
-			transition={{ duration: 0.34, ease: SOOTHING_EASE }}
+			transition={{ duration: 0.3, ease: SOOTHING_EASE }}
 		>
 			{chatMessages.map((msg, idx) => {
 				const speaker = resolveSpeaker(msg)
@@ -141,10 +141,10 @@ function ChatDetailView({
 						type="button"
 						className={`sit-chat-bubble ${speaker.isStaff ? 'is-staff' : 'is-client'}${active ? ' is-active' : ''}`}
 						data-tone={msg.tone}
-						initial={{ opacity: 0, y: 10, scale: 0.97 }}
-						animate={{ opacity: active ? 1 : 0.8, y: 0, scale: 1 }}
-						transition={{ duration: 0.38, delay: Math.min(idx * 0.04, 0.22), ease: SOOTHING_EASE }}
-						whileHover={{ scale: 1.008 }}
+						initial={{ opacity: 0, y: 8, scale: 0.98 }}
+						animate={{ opacity: active ? 1 : 0.88, y: 0, scale: 1 }}
+						transition={{ duration: 0.32, delay: Math.min(idx * 0.035, 0.2), ease: SOOTHING_EASE }}
+						whileHover={{ scale: 1.005 }}
 						onClick={() => onSelectEvent(msg.id)}
 					>
 						<div className="sit-chat-meta">
@@ -156,64 +156,6 @@ function ChatDetailView({
 					</motion.button>
 				)
 			})}
-		</motion.div>
-	)
-}
-
-function EmailDetailView({ event }: { event: AnnotatedPlotEvent }) {
-	const email = parseEmailDetail(event)
-	return (
-		<motion.div
-			className="sit-popup-email"
-			initial={{ opacity: 0, y: 10 }}
-			animate={{ opacity: 1, y: 0 }}
-			exit={{ opacity: 0, y: -6 }}
-			transition={{ duration: 0.34, ease: SOOTHING_EASE }}
-		>
-			<div className="sit-email-top">
-				<span className="sit-detail-big-icon" aria-hidden="true">
-					<ChannelIcon channel="gmail" size={28} />
-				</span>
-				<div className="sit-email-head-text">
-					<div className="sit-email-subject-row">
-						<span className="sit-email-subject">{email.subject}</span>
-						{email.unread ? <span className="sit-email-unread">UNREAD</span> : null}
-					</div>
-					<div className="sit-email-submeta">
-						<span>{email.from}</span>
-						<span>·</span>
-						<span>{fullDateFmt.format(new Date(event.timestamp))}</span>
-					</div>
-				</div>
-			</div>
-			<pre className="sit-email-body">{email.body}</pre>
-		</motion.div>
-	)
-}
-
-function StructuredDetailView({ event }: { event: AnnotatedPlotEvent }) {
-	return (
-		<motion.div
-			className="sit-popup-record"
-			initial={{ opacity: 0, y: 10 }}
-			animate={{ opacity: 1, y: 0 }}
-			exit={{ opacity: 0, y: -6 }}
-			transition={{ duration: 0.34, ease: SOOTHING_EASE }}
-		>
-			<div className="sit-record-top">
-				<span className="sit-detail-big-icon" aria-hidden="true">
-					<ChannelIcon channel={event.resolvedChannel} size={24} />
-				</span>
-				<div className="sit-record-head-text">
-					<h3 className="sit-record-title">{event.title}</h3>
-					<div className="sit-email-submeta">
-						<span>{shortChannelLabel(event.resolvedChannel)}</span>
-						<span>·</span>
-						<span>{event.locator}</span>
-					</div>
-				</div>
-			</div>
-			<p className="sit-record-body">{event.detail}</p>
 		</motion.div>
 	)
 }
@@ -239,7 +181,6 @@ export function SubwayTracePanel({
 	const rawId = useId()
 	const cleanId = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
 	const dividerFilterId = `hdiv-${cleanId}`
-	const railFilterId = `rail-${cleanId}`
 
 	const selectedIndex = Math.max(0, events.findIndex(ev => ev.id === selectedEventId))
 	const selected = events[selectedIndex] ?? events[events.length - 1]
@@ -279,6 +220,13 @@ export function SubwayTracePanel({
 		setPopupOpen(true)
 	}
 
+	const email = selected.resolvedChannel === 'gmail' ? parseEmailDetail(selected) : null
+	const ticketHeading = email
+		? email.subject
+		: selected.resolvedChannel === 'chat'
+			? threadLocator
+			: selected.title
+
 	const detailKey = selected.resolvedChannel === 'chat'
 		? `chat:${threadLocator}`
 		: `item:${selected.id}`
@@ -289,7 +237,7 @@ export function SubwayTracePanel({
 				className="sit-subway-open"
 				aria-label={`Trace for ${threadLocator}`}
 				initial={{ opacity: 0, maxHeight: 0, y: 18 }}
-				animate={{ opacity: 1, maxHeight: 195, y: 0 }}
+				animate={{ opacity: 1, maxHeight: 225, y: 0 }}
 				exit={{ opacity: 0, maxHeight: 0, y: 12 }}
 				transition={{ duration: 0.48, ease: SOOTHING_EASE }}
 			>
@@ -321,42 +269,22 @@ export function SubwayTracePanel({
 				<div className="sit-subway-rail-scroll">
 					<div className="sit-subway-rail-inner">
 						{events.length > 1 ? (
-							<motion.svg
-								className="sit-subway-brush-rail"
-								viewBox="0 0 1000 14"
-								preserveAspectRatio="none"
+							<motion.div
+								className="sit-subway-track-bed"
 								aria-hidden="true"
 								initial={{ scaleX: 0, opacity: 0 }}
 								animate={{ scaleX: 1, opacity: 1 }}
-								transition={{ duration: 0.65, delay: 0.14, ease: SOOTHING_EASE }}
-								style={{ transformOrigin: 'left center' }}
+								transition={{ duration: 0.62, delay: 0.12, ease: SOOTHING_EASE }}
+								style={{
+									transformOrigin: 'left center',
+									background: `linear-gradient(90deg, transparent 0%, ${threadColor}22 4%, ${threadColor}36 50%, ${threadColor}22 96%, transparent 100%)`,
+								}}
 							>
-								<defs>
-									<filter id={railFilterId} x="-2%" y="-40%" width="104%" height="180%">
-										<feTurbulence
-											type="fractalNoise"
-											baseFrequency="0.03 0.22"
-											numOctaves={2}
-											seed={11}
-											result="noise"
-										/>
-										<feDisplacementMap
-											in="SourceGraphic"
-											in2="noise"
-											scale={1.4}
-											xChannelSelector="R"
-											yChannelSelector="G"
-										/>
-									</filter>
-								</defs>
-								<g filter={`url(#${railFilterId})`}>
-									<path
-										d="M 46 7.2 C 260 5.3, 520 9.1, 780 6.5 C 875 5.8, 930 7.6, 954 7.0 C 930 8.4, 875 8.7, 780 8.4 C 520 10.3, 260 7.8, 46 7.2 Z"
-										fill={threadColor}
-										fillOpacity="0.88"
-									/>
-								</g>
-							</motion.svg>
+								<span
+									className="sit-subway-track-core"
+									style={{ backgroundColor: threadColor }}
+								/>
+							</motion.div>
 						) : null}
 
 						<ol className="sit-subway-chain">
@@ -369,9 +297,9 @@ export function SubwayTracePanel({
 									<motion.li
 										key={ev.id}
 										className="sit-subway-stop"
-										initial={{ opacity: 0, y: 12, scale: 0.76 }}
+										initial={{ opacity: 0, y: 12, scale: 0.78 }}
 										animate={{ opacity: 1, y: 0, scale: 1 }}
-										transition={{ ...SOFT_SPRING, delay: 0.14 + idx * 0.055 }}
+										transition={{ ...SOFT_SPRING, delay: 0.12 + idx * 0.05 }}
 									>
 										<span className={`sit-subway-date${showDate ? ' is-visible' : ''}`}>
 											{showDate ? dateStr : ''}
@@ -386,12 +314,25 @@ export function SubwayTracePanel({
 												data-channel={ev.resolvedChannel}
 												aria-current={active ? 'step' : undefined}
 												aria-label={`${ev.snap}, ${toneLabel(ev.tone)}, ${ev.timeLabel}`}
-												whileHover={{ scale: 1.1, y: -2 }}
+												whileHover={{ scale: 1.09, y: -2 }}
 												whileTap={{ scale: 0.94 }}
 												transition={SOFT_SPRING}
 												onClick={() => handleNodeClick(ev.id)}
 											>
-												<ChannelIcon channel={ev.resolvedChannel} size={23} />
+												{active ? (
+													<motion.span
+														layoutId="sit-subway-active-halo"
+														className="sit-subway-active-halo"
+														data-tone={ev.tone}
+														transition={SOFT_SPRING}
+														aria-hidden="true"
+													/>
+												) : null}
+												<ChannelIcon
+													channel={ev.resolvedChannel}
+													sourceLabel={ev.resolvedSourceLabel}
+													size={33}
+												/>
 											</motion.button>
 										</div>
 
@@ -417,30 +358,35 @@ export function SubwayTracePanel({
 						className="sit-popup-backdrop"
 						role="dialog"
 						aria-modal="true"
-						aria-label={`${selected.snap} details`}
+						aria-label={`${ticketHeading} ticket`}
 						initial={{ opacity: 0 }}
 						animate={{ opacity: 1 }}
 						exit={{ opacity: 0 }}
-						transition={{ duration: 0.28, ease: SOOTHING_EASE }}
+						transition={{ duration: 0.26, ease: SOOTHING_EASE }}
 						onClick={() => setPopupOpen(false)}
 					>
 						<motion.div
-							className="sit-popup-card"
-							initial={{ opacity: 0, scale: 0.93, y: 18 }}
+							className="sit-popup-card sit-ticket-card"
+							initial={{ opacity: 0, scale: 0.95, y: 14 }}
 							animate={{ opacity: 1, scale: 1, y: 0 }}
-							exit={{ opacity: 0, scale: 0.95, y: 12 }}
-							transition={{ duration: 0.36, ease: SOOTHING_EASE }}
+							exit={{ opacity: 0, scale: 0.96, y: 10 }}
+							transition={{ duration: 0.34, ease: SOOTHING_EASE }}
 							onClick={e => e.stopPropagation()}
 						>
 							<div className="sit-popup-head">
 								<div className="sit-popup-head-left">
-									<span className="sit-popup-loc">{selected.locator}</span>
+									<span className="sit-popup-channel-orb" data-tone={selected.tone} aria-hidden="true">
+										<ChannelIcon
+											channel={selected.resolvedChannel}
+											sourceLabel={selected.resolvedSourceLabel}
+											size={24}
+										/>
+									</span>
+									<h3 className="sit-ticket-title">{ticketHeading}</h3>
 									<span className="sit-status-pill" data-tone={selected.tone}>
 										{toneLabel(selected.tone)}
 									</span>
-									<span className="sit-popup-when">
-										{fullDateFmt.format(new Date(selected.timestamp))}
-									</span>
+									{email?.unread ? <span className="sit-status-pill" data-tone="critical">Unread</span> : null}
 								</div>
 
 								<div className="sit-popup-controls">
@@ -471,10 +417,25 @@ export function SubwayTracePanel({
 										type="button"
 										className="sit-subway-close"
 										onClick={() => setPopupOpen(false)}
-										aria-label="Close detail popup"
+										aria-label="Close ticket popup"
 									>
 										×
 									</button>
+								</div>
+							</div>
+
+							<div className="sit-ticket-meta-bar">
+								<div className="sit-ticket-meta-item">
+									<span className="sit-ticket-meta-label">Location</span>
+									<span className="sit-ticket-meta-value">{selected.locator}</span>
+								</div>
+								<div className="sit-ticket-meta-item">
+									<span className="sit-ticket-meta-label">Source</span>
+									<span className="sit-ticket-meta-value">{email ? email.from : shortChannelLabel(selected.resolvedChannel)}</span>
+								</div>
+								<div className="sit-ticket-meta-item">
+									<span className="sit-ticket-meta-label">Logged</span>
+									<span className="sit-ticket-meta-value">{fullDateFmt.format(new Date(selected.timestamp))}</span>
 								</div>
 							</div>
 
@@ -487,10 +448,28 @@ export function SubwayTracePanel({
 											threadEvents={events}
 											onSelectEvent={onSelectEvent}
 										/>
-									) : selected.resolvedChannel === 'gmail' ? (
-										<EmailDetailView key={detailKey} event={selected} />
+									) : email ? (
+										<motion.pre
+											key={detailKey}
+											className="sit-email-body"
+											initial={{ opacity: 0, y: 6 }}
+											animate={{ opacity: 1, y: 0 }}
+											exit={{ opacity: 0, y: -4 }}
+											transition={{ duration: 0.26, ease: SOOTHING_EASE }}
+										>
+											{email.body}
+										</motion.pre>
 									) : (
-										<StructuredDetailView key={detailKey} event={selected} />
+										<motion.p
+											key={detailKey}
+											className="sit-record-body"
+											initial={{ opacity: 0, y: 6 }}
+											animate={{ opacity: 1, y: 0 }}
+											exit={{ opacity: 0, y: -4 }}
+											transition={{ duration: 0.26, ease: SOOTHING_EASE }}
+										>
+											{selected.detail}
+										</motion.p>
 									)}
 								</AnimatePresence>
 							</div>

@@ -4,43 +4,45 @@
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: 0.75rem 1.25rem;
-	padding-left: clamp(3.6rem, 5vw, 4.7rem);
+	padding-left: clamp(3.2rem, 4.6vw, 4.4rem);
 	padding-right: clamp(1rem, 2vw, 2rem);
 	padding-bottom: 0.5rem;
 	flex-shrink: 0;
 }
 
 .clu-legend-box {
-	padding: 0.42rem 0.85rem;
+	padding: 0.42rem 0.88rem;
 }
 
 .sit-canvas button.clu-city-chip {
-	padding: 0.14rem 0.56rem;
+	padding: 0.18rem 0.62rem;
 	border: 1px solid transparent;
 	border-radius: 999px;
 	background: transparent;
 	background-color: transparent;
 	box-shadow: none;
-	color: rgba(253, 253, 253, 0.72);
+	color: var(--v3-ink-soft);
 	font-family: var(--v1-font-sans);
-	font-size: 0.72rem;
+	font-size: 0.74rem;
+	font-weight: 500;
 	cursor: pointer;
 	transition: color 180ms ease, border-color 180ms ease, background-color 180ms ease;
 }
 
 .sit-canvas button.clu-city-chip:hover:not(:disabled),
 .sit-canvas button.clu-city-chip:focus-visible {
-	background: rgba(253, 253, 253, 0.1);
-	background-color: rgba(253, 253, 253, 0.1);
-	color: var(--v1-stone);
+	background: rgba(17, 28, 46, 0.05);
+	background-color: rgba(17, 28, 46, 0.05);
+	color: var(--v3-ink);
 	box-shadow: none;
 	transform: none;
 }
 
 .sit-canvas button.clu-city-chip.is-active {
-	border-color: rgba(253, 253, 253, 0.52);
-	background-color: rgba(253, 253, 253, 0.14);
-	color: var(--v1-stone);
+	border-color: var(--v3-line-strong);
+	background-color: #ffffff;
+	color: var(--v3-ink);
+	box-shadow: 0 2px 8px rgba(17, 28, 46, 0.06);
 }
 
 .sit-canvas button.clu-shared-chip {
@@ -52,7 +54,7 @@
 .clu-shared-swatch {
 	width: 14px;
 	height: 0;
-	border-top: 2px dashed #7be3ff;
+	border-top: 2px dashed #4a88b5;
 	display: inline-block;
 }
 
@@ -60,15 +62,16 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 0.38rem;
-	padding: 0.1rem 0.25rem;
+	padding: 0.12rem 0.3rem;
 	border: 0;
 	border-radius: 999px;
 	background: transparent;
 	background-color: transparent;
 	box-shadow: none;
-	color: rgba(253, 253, 253, 0.84);
+	color: var(--v3-ink-soft);
 	font-family: var(--v1-font-sans);
 	font-size: 0.73rem;
+	font-weight: 500;
 	cursor: pointer;
 	transition: color 180ms ease;
 }
@@ -80,32 +83,34 @@
 	background-color: transparent;
 	box-shadow: none;
 	transform: none;
-	color: var(--v1-stone);
+	color: var(--v3-ink);
 }
 
 .clu-region-dot {
-	width: 10px;
-	height: 10px;
+	width: 9px;
+	height: 9px;
 	border-radius: 999px;
 	display: inline-block;
+	background-color: #f3f5f9;
+	border: 2px solid var(--v3-older);
 }
 
 .clu-region-dot[data-region="critical"] {
-	background-color: #ef283e;
+	border-color: var(--v3-critical);
 }
 
 .clu-region-dot[data-region="elevated"] {
-	background-color: #fcd34d;
+	border-color: var(--v3-assigned);
 }
 
 .clu-region-dot[data-region="routine"] {
-	background-color: #2be08b;
+	border-color: var(--v3-resolved);
 }
 
 .clu-legend-sep {
 	width: 1px;
 	height: 12px;
-	background-color: rgba(253, 253, 253, 0.24);
+	background-color: var(--v3-line);
 }
 
 .clu-legend-pill-note {
@@ -113,7 +118,7 @@
 	align-items: center;
 	gap: 0.35rem;
 	font-size: 0.72rem;
-	color: rgba(253, 253, 253, 0.8);
+	color: var(--v3-ink-soft);
 }
 
 .clu-plot-stage {
@@ -127,51 +132,52 @@
 
 .clu-bands-field {
 	position: absolute;
-	border-radius: 20px;
+	border-radius: 22px;
 	overflow: hidden;
+	border: 1px solid var(--v3-line);
+	background-color: #fafbfd;
 	pointer-events: none;
 	z-index: 1;
 }
 
-.clu-band {
-	position: absolute;
-	left: 0;
-	right: 0;
-	transition: opacity 280ms ease, background-color 280ms ease;
+.clu-knn-canvas {
+	width: 100%;
+	height: 100%;
+	display: block;
 }
 
-.clu-band[data-region="critical"] {
-	background: linear-gradient(180deg, rgba(239, 40, 62, 0.28) 0%, rgba(239, 40, 62, 0.16) 100%);
-	border-bottom: 1.5px dashed rgba(255, 146, 158, 0.56);
+.clu-cross-guide {
+	stroke: rgba(17, 28, 46, 0.06);
+	stroke-width: 1;
+	stroke-dasharray: 4 5;
 }
 
-.clu-band[data-region="elevated"] {
-	background: linear-gradient(180deg, rgba(252, 211, 77, 0.2) 0%, rgba(252, 211, 77, 0.12) 100%);
-	border-bottom: 1.5px dashed rgba(254, 226, 134, 0.52);
+.clu-cross-axis {
+	stroke: rgba(17, 28, 46, 0.28);
+	stroke-width: 1.5;
+	stroke-linecap: round;
 }
 
-.clu-band[data-region="routine"] {
-	background: linear-gradient(180deg, rgba(43, 224, 139, 0.18) 0%, rgba(43, 224, 139, 0.08) 100%);
+.clu-cross-arrow {
+	fill: none;
+	stroke: rgba(17, 28, 46, 0.34);
+	stroke-width: 1.4;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 
-.clu-band.is-active {
-	filter: brightness(1.22);
+.clu-cross-origin {
+	fill: #ea6a28;
+	stroke: #fafbfd;
+	stroke-width: 1.8;
 }
 
-.clu-band.is-dimmed {
-	opacity: 0.32;
-}
-
-.clu-band-label {
-	position: absolute;
-	right: 16px;
-	top: 12px;
-	font-family: var(--v1-font-serif);
-	font-variation-settings: "opsz" 72, "SOFT" 55, "WONK" 1;
-	font-size: 0.92rem;
-	letter-spacing: 0.12em;
-	text-transform: uppercase;
-	color: rgba(253, 253, 253, 0.42);
+.clu-cross-axis-label {
+	font-family: var(--v1-font-sans);
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	fill: var(--v3-ink-muted);
 	user-select: none;
 }
 
@@ -187,24 +193,24 @@
 
 .clu-shared-arc {
 	fill: none;
-	stroke: #7be3ff;
-	stroke-width: 2;
+	stroke: #4a88b5;
+	stroke-width: 1.9;
 	stroke-dasharray: 6 5;
 	transition: stroke-width 200ms ease;
 }
 
 .clu-shared-arc.is-active {
-	stroke-width: 3;
+	stroke-width: 2.8;
 }
 
 .clu-shared-label {
 	font-family: var(--v1-font-sans);
 	font-size: 10.5px;
-	font-weight: 500;
-	letter-spacing: 0.03em;
-	fill: #b4eeff;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	fill: #35678c;
 	paint-order: stroke;
-	stroke: rgba(4, 22, 56, 0.88);
+	stroke: rgba(250, 251, 253, 0.94);
 	stroke-width: 4px;
 	stroke-linejoin: round;
 }
@@ -232,7 +238,7 @@
 }
 
 .clu-node-anchor.is-linked-partner .clu-apt-circle {
-	box-shadow: 0 0 0 4px rgba(123, 227, 255, 0.42), 0 10px 24px rgba(2, 14, 40, 0.48);
+	box-shadow: 0 0 0 4px rgba(74, 136, 181, 0.24), 0 10px 22px rgba(17, 28, 46, 0.12);
 }
 
 .sit-canvas button.clu-node-btn {
@@ -240,7 +246,7 @@
 	display: inline-flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 0.22rem;
+	gap: 0.24rem;
 	padding: 0;
 	border: 0;
 	border-radius: 0;
@@ -262,7 +268,7 @@
 }
 
 .sit-canvas button.clu-node-btn:focus-visible .clu-apt-circle {
-	outline: 2.5px solid var(--v1-stone);
+	outline: 2px solid var(--v3-accent);
 	outline-offset: 4px;
 }
 
@@ -281,97 +287,102 @@
 	align-items: center;
 	justify-content: center;
 	font-family: var(--v1-font-sans);
-	font-size: 0.7rem;
-	font-weight: 700;
+	font-size: 0.69rem;
+	font-weight: 600;
 	line-height: 1;
 	font-variant-numeric: tabular-nums;
-	box-shadow: 0 4px 10px rgba(2, 16, 44, 0.36);
+	box-shadow: 0 3px 8px rgba(17, 28, 46, 0.08);
 }
 
 .clu-count-pill.is-urgent {
-	background-color: #ef283e;
-	color: #fdfdfd;
-	border: 1px solid rgba(254, 205, 211, 0.72);
+	background-color: #b8534c;
+	color: #f5f7fa;
+	border: 0;
 }
 
 .clu-count-pill.is-ongoing {
-	background-color: #fcd34d;
-	color: #5b3207;
-	border: 1px solid rgba(254, 243, 199, 0.85);
+	background-color: #a47323;
+	color: #f5f7fa;
+	border: 0;
 }
 
 .clu-apt-circle {
-	width: 46px;
-	height: 46px;
+	width: 50px;
+	height: 50px;
 	border-radius: 999px;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	font-family: var(--v1-font-sans);
-	font-size: 0.88rem;
-	font-weight: 700;
+	font-size: 0.84rem;
+	font-weight: 600;
 	letter-spacing: 0.01em;
 	font-variant-numeric: tabular-nums;
-	color: var(--v1-stone);
-	background-color: rgba(8, 28, 66, 0.86);
-	border: 2.5px solid rgba(253, 253, 253, 0.88);
-	box-shadow: 0 10px 22px rgba(2, 14, 40, 0.42);
-	transition: border-color 200ms ease, background-color 200ms ease, box-shadow 200ms ease;
+	color: var(--v3-ink);
+	background-color: #f3f5f9;
+	border: 2.2px solid var(--v3-older);
+	box-shadow: 0 8px 20px rgba(17, 28, 46, 0.08);
+	transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.clu-apt-circle.is-compact {
+	width: 42px;
+	height: 42px;
+	font-size: 0.78rem;
+	box-shadow: 0 6px 14px rgba(17, 28, 46, 0.09);
 }
 
 .clu-apt-circle[data-region="critical"] {
-	border-color: #ff6b7d;
-	background-color: rgba(114, 14, 30, 0.88);
-	box-shadow: 0 10px 24px rgba(239, 40, 62, 0.38);
+	border-color: var(--v3-critical);
+	color: var(--v3-ink);
 }
 
 .clu-apt-circle[data-region="elevated"] {
-	border-color: #fcd34d;
-	background-color: rgba(86, 56, 12, 0.86);
-	box-shadow: 0 10px 22px rgba(252, 211, 77, 0.3);
+	border-color: var(--v3-assigned);
+	color: var(--v3-ink);
 }
 
 .clu-apt-circle[data-region="routine"] {
-	border-color: #4ade80;
-	background-color: rgba(10, 68, 44, 0.86);
-	box-shadow: 0 10px 22px rgba(43, 224, 139, 0.28);
+	border-color: var(--v3-resolved);
+	color: var(--v3-ink);
 }
 
 .clu-tip {
 	position: absolute;
 	left: 50%;
-	bottom: calc(100% + 10px);
-	min-width: 13.5rem;
-	max-width: 17.5rem;
-	padding: 0.56rem 0.78rem;
-	border-radius: 16px;
-	background-color: rgba(6, 20, 48, 0.94);
-	border: 1px solid rgba(253, 253, 253, 0.38);
-	box-shadow: 0 16px 32px rgba(2, 14, 40, 0.5);
+	bottom: calc(100% + 12px);
+	min-width: 17.5rem;
+	max-width: 22.5rem;
+	padding: 0.92rem 1.15rem;
+	border-radius: 20px;
+	background-color: rgba(255, 255, 255, 0.98);
+	border: 1px solid var(--v3-line);
+	box-shadow: 0 18px 40px rgba(17, 28, 46, 0.14);
 	display: flex;
 	flex-direction: column;
-	gap: 0.24rem;
+	gap: 0.42rem;
 	pointer-events: none;
 	z-index: 30;
 }
 
 .clu-tip.is-below {
 	bottom: auto;
-	top: calc(100% + 10px);
+	top: calc(100% + 12px);
 }
 
 .clu-tip-top {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	gap: 0.5rem;
+	gap: 0.65rem;
 }
 
 .clu-tip-unit {
-	font-size: 0.68rem;
+	font-size: 0.72rem;
+	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
-	color: rgba(253, 253, 253, 0.72);
+	color: var(--v3-ink-muted);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -379,19 +390,18 @@
 
 .clu-tip-title {
 	margin: 0;
-	font-size: 0.8rem;
-	font-weight: 500;
-	line-height: 1.3;
-	color: var(--v1-stone);
+	font-size: 0.94rem;
+	font-weight: 600;
+	line-height: 1.32;
+	color: var(--v3-ink);
 }
 
 .clu-apt-caption {
 	font-family: var(--v1-font-sans);
-	font-size: 0.67rem;
+	font-size: 0.68rem;
 	font-weight: 500;
-	letter-spacing: 0.02em;
-	color: rgba(253, 253, 253, 0.88);
-	text-shadow: 0 1px 8px rgba(2, 20, 56, 0.78);
+	letter-spacing: 0.015em;
+	color: var(--v3-ink-soft);
 	white-space: nowrap;
 }
 
@@ -408,45 +418,45 @@
 }
 
 .clu-signal-dot {
-	padding: 1px 6px;
+	padding: 1px 7px;
 	border-radius: 999px;
-	font-size: 0.58rem;
+	font-size: 0.59rem;
 	font-weight: 600;
 	letter-spacing: 0.03em;
 	white-space: nowrap;
 }
 
 .clu-signal-dot.is-critical {
-	background-color: rgba(239, 40, 62, 0.28);
-	border: 1px solid rgba(255, 134, 148, 0.72);
-	color: #ffe4e6;
+	background-color: #b8534c;
+	border: 0;
+	color: #f5f7fa;
 }
 
 .clu-signal-dot.is-warning {
-	background-color: rgba(252, 211, 77, 0.22);
-	border: 1px solid rgba(254, 226, 134, 0.68);
-	color: #fef3c7;
+	background-color: #a47323;
+	border: 0;
+	color: #f5f7fa;
 }
 
 .clu-signal-dot.is-info {
-	background-color: rgba(123, 227, 255, 0.16);
-	border: 1px solid rgba(123, 227, 255, 0.52);
-	color: #e0f7ff;
+	background-color: #537da1;
+	border: 0;
+	color: #f5f7fa;
 }
 
 .clu-tip-issue {
 	margin: 0;
-	font-size: 0.74rem;
-	line-height: 1.3;
-	color: rgba(253, 253, 253, 0.78);
+	font-size: 0.82rem;
+	line-height: 1.42;
+	color: var(--v3-ink-soft);
 }
 
 .clu-tip-scores {
 	display: flex;
 	align-items: center;
-	gap: 0.4rem;
-	font-size: 0.68rem;
-	color: rgba(253, 253, 253, 0.64);
+	gap: 0.45rem;
+	font-size: 0.74rem;
+	color: var(--v3-ink-muted);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -473,9 +483,9 @@
 	margin: 0;
 	font-family: var(--v1-font-serif);
 	font-variation-settings: "opsz" 72, "SOFT" 55, "WONK" 1;
-	font-size: 1.24rem;
+	font-size: 1.28rem;
 	font-weight: 400;
-	color: var(--v1-stone);
+	color: var(--v3-ink);
 }
 
 .clu-dossier-sub {
@@ -483,8 +493,8 @@
 	align-items: center;
 	flex-wrap: wrap;
 	gap: 0.36rem;
-	font-size: 0.72rem;
-	color: rgba(253, 253, 253, 0.68);
+	font-size: 0.74rem;
+	color: var(--v3-ink-muted);
 }
 
 .clu-dossier-body {
@@ -505,33 +515,33 @@
 	font-weight: 600;
 	letter-spacing: 0.12em;
 	text-transform: uppercase;
-	color: rgba(253, 253, 253, 0.54);
+	color: var(--v3-ink-muted);
 }
 
 .clu-dossier-alerts {
 	display: flex;
 	flex-direction: column;
-	gap: 0.42rem;
+	gap: 0.44rem;
 }
 
 .clu-alert-row {
 	display: flex;
 	align-items: baseline;
 	gap: 0.65rem;
-	padding: 0.48rem 0.78rem;
-	border-radius: 14px;
-	border: 1px solid rgba(253, 253, 253, 0.22);
+	padding: 0.52rem 0.82rem;
+	border-radius: 16px;
+	border: 1px solid var(--v3-line);
 	font-size: 0.78rem;
 }
 
 .clu-alert-row.is-critical {
-	border-color: rgba(239, 40, 62, 0.68);
-	background-color: rgba(239, 40, 62, 0.14);
+	border-color: rgba(204, 99, 91, 0.36);
+	background-color: var(--v3-critical-bg);
 }
 
 .clu-alert-row.is-warning {
-	border-color: rgba(252, 211, 77, 0.56);
-	background-color: rgba(252, 211, 77, 0.1);
+	border-color: rgba(200, 148, 60, 0.36);
+	background-color: var(--v3-assigned-bg);
 }
 
 .clu-alert-kind {
@@ -539,14 +549,14 @@
 	font-weight: 700;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
-	color: rgba(253, 253, 253, 0.76);
+	color: var(--v3-ink-soft);
 	white-space: nowrap;
 	flex-shrink: 0;
 }
 
 .clu-alert-text {
-	color: var(--v1-stone);
-	line-height: 1.36;
+	color: var(--v3-ink);
+	line-height: 1.38;
 }
 
 .clu-dossier-sits {
@@ -556,13 +566,13 @@
 }
 
 .clu-sit-item {
-	padding: 0.72rem 0.92rem;
-	border-radius: 18px;
-	border: 1px solid rgba(253, 253, 253, 0.24);
-	background-color: rgba(253, 253, 253, 0.04);
+	padding: 0.76rem 0.95rem;
+	border-radius: 20px;
+	border: 1px solid var(--v3-line);
+	background-color: var(--v3-bg);
 	display: flex;
 	flex-direction: column;
-	gap: 0.36rem;
+	gap: 0.38rem;
 }
 
 .clu-sit-top {
@@ -584,13 +594,13 @@
 	font-size: 0.68rem;
 	font-weight: 700;
 	letter-spacing: 0.08em;
-	color: #7be3ff;
+	color: var(--v3-accent);
 }
 
 .clu-sit-title {
 	font-size: 0.9rem;
 	font-weight: 600;
-	color: var(--v1-stone);
+	color: var(--v3-ink);
 }
 
 .clu-sit-right {
@@ -600,41 +610,41 @@
 }
 
 .sit-canvas button.clu-open-timeline-btn {
-	padding: 0.3rem 0.76rem;
-	border: 1px solid rgba(253, 253, 253, 0.45);
+	padding: 0.32rem 0.82rem;
+	border: 1px solid var(--v3-line-strong);
 	border-radius: 999px;
-	background: transparent;
-	background-color: transparent;
+	background: #ffffff;
+	background-color: #ffffff;
 	box-shadow: none;
-	color: var(--v1-stone);
+	color: var(--v3-ink);
 	font-family: var(--v1-font-sans);
 	font-size: 0.72rem;
 	font-weight: 600;
 	cursor: pointer;
-	transition: background-color 180ms ease, border-color 180ms ease;
+	transition: background-color 180ms ease, border-color 180ms ease, color 180ms ease;
 }
 
 .sit-canvas button.clu-open-timeline-btn:hover:not(:disabled),
 .sit-canvas button.clu-open-timeline-btn:focus-visible {
-	background-color: var(--v1-crimson);
-	border-color: var(--v1-crimson);
-	color: var(--v1-stone);
+	background-color: var(--v3-ink);
+	border-color: var(--v3-ink);
+	color: #ffffff;
 	box-shadow: none;
 	transform: none;
 }
 
 .clu-sit-brief {
 	margin: 0;
-	font-size: 0.78rem;
-	line-height: 1.42;
-	color: rgba(253, 253, 253, 0.84);
+	font-size: 0.79rem;
+	line-height: 1.46;
+	color: var(--v3-ink-soft);
 }
 
 .clu-sit-next {
 	margin: 0;
 	font-size: 0.76rem;
-	line-height: 1.38;
-	color: #b4eeff;
+	line-height: 1.4;
+	color: #35678c;
 }
 
 .clu-notes-grid {
@@ -644,9 +654,10 @@
 }
 
 .clu-note-block {
-	padding: 0.62rem 0.8rem;
-	border-radius: 16px;
-	border: 1px solid rgba(253, 253, 253, 0.18);
+	padding: 0.65rem 0.82rem;
+	border-radius: 18px;
+	border: 1px solid var(--v3-line);
+	background-color: var(--v3-bg);
 	display: flex;
 	flex-direction: column;
 	gap: 0.24rem;
@@ -657,14 +668,14 @@
 	font-weight: 600;
 	letter-spacing: 0.08em;
 	text-transform: uppercase;
-	color: rgba(253, 253, 253, 0.58);
+	color: var(--v3-ink-muted);
 }
 
 .clu-note-text {
 	margin: 0;
-	font-size: 0.76rem;
-	line-height: 1.42;
-	color: rgba(253, 253, 253, 0.86);
+	font-size: 0.77rem;
+	line-height: 1.44;
+	color: var(--v3-ink-soft);
 	white-space: pre-wrap;
 }
 
@@ -672,5 +683,16 @@
 	.clu-header {
 		padding-left: 0;
 		padding-right: 0;
+	}
+
+	.clu-apt-circle.is-compact {
+		width: 30px;
+		height: 30px;
+		font-size: 0.64rem;
+		border-width: 1.8px;
+	}
+
+	.clu-plot-stage.is-compact .clu-apt-caption {
+		display: none;
 	}
 }
