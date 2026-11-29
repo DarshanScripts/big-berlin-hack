@@ -83,6 +83,25 @@ class Communication(Payload):
     updatedAt: AwareDatetime
 
 
+class CallerContextSummary(Payload):
+    guestName: str | None = None
+    reservationId: str | None = None
+    listingName: str | None = None
+    unitId: str | None = None
+    unitName: str | None = None
+    bookingChannel: str | None = None
+    arrivalDate: str | None = None
+    departureDate: str | None = None
+    stayPhase: str | None = None
+    unitNotes: str | None = None
+    problemSummary: str
+    alreadyCovered: list[str] = []
+    equipmentHighlights: list[str] = []
+    priorRepairs: list[str] = []
+    recentAlerts: list[str] = []
+    openWork: list[str] = []
+
+
 class CallState(Payload):
     callId: str
     caseId: str | None
@@ -92,6 +111,7 @@ class CallState(Payload):
     terminalReason: str | None = None
     summary: str
     evidenceIds: list[str]
+    callerContext: CallerContextSummary | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TranscriptSegment(Payload):

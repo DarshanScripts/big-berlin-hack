@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createFixtureApi } from '../fixtures/api.ts'
-import { caseProposalsResponse, guestCase, opsCase, staffEvent, turnReceipt } from '../src/contracts.ts'
+import { callPage, callerContextSummary, caseProposalsResponse, guestCase, opsCase, staffEvent, turnReceipt } from '../src/contracts.ts'
 import { mergeSegment } from '../src/transcript.ts'
 import type { StaffEvent } from '../src/contracts.ts'
 
@@ -88,4 +88,12 @@ test('S01 AI action proposals parse cleanly and execute against case actions', (
 		})
 		assert.equal(exec.status, 202)
 	}
+	const ctxRes = send('GET', path + '/context')
+	assert.equal(ctxRes.status, 200)
+	const ctx = callerContextSummary.parse(ctxRes.json)
+	assert.ok(ctx.guestName && ctx.unitName && ctx.alreadyCovered.length > 0)
+	const callsRes = send('GET', '/api/ops/calls?mode=handoff_pending')
+	assert.equal(callsRes.status, 200)
+	const parsedCalls = callPage.parse(callsRes.json)
+	assert.ok(parsedCalls.items[0]?.callerContext?.guestName)
 })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { opsApi } from './api'
-import type { CallOffer, OpsCase, ProposedActionType, Suggestion, TranscriptSegment } from './contracts'
+import type { CallOffer, CallerContextSummary, OpsCase, ProposedActionType, Suggestion, TranscriptSegment } from './contracts'
 import { CaseFacts, Conversation, PageTitle } from './shared'
 import { errorText, formatTime, usePoll } from './hooks'
 import { CallControls } from './staff-call'
@@ -19,6 +19,13 @@ const caseHref = (id: string) => '/ops/cases/' + encodeURIComponent(id)
 const allCalls = () => opsApi.calls()
 const loadMetrics = () => opsApi.metrics()
 
+const midCallPrompts = [
+	{ label: 'Guest & stay', question: 'Who is the guest, what are their stay dates, booking channel, and unit?' },
+	{ label: 'Equipment & access', question: 'What equipment, router/boiler model, smart lock status, and unit notes are on file?' },
+	{ label: 'Repairs & emails', question: 'What prior repairs, technician findings, or unread emails exist for this apartment?' },
+	{ label: 'Who is on duty?', question: 'Which staff members or teams are on duty and available to help or escalate?' },
+]
+
 function OfferCard({ offer, update }: { offer: CallOffer; update: (offer: CallOffer) => void }) {
 	const [fresh, setFresh] = useState<CallOffer>()
 	const [unavailable, setUnavailable] = useState(false)
@@ -29,12 +36,28 @@ function OfferCard({ offer, update }: { offer: CallOffer; update: (offer: CallOf
 		else setUnavailable(true)
 	}, [offer.callId])
 	const latest = fresh && fresh.version >= offer.version ? fresh : offer
+	const ctx = latest.callerContext
 	return <article className="offer">
-		<h3>{offer.caseId ? 'Verified caller' : 'Unverified caller'}</h3>
-		<p>{offer.summary}</p>
+		<div className="offer-head">
+			<h3>{offer.caseId ? 'Verified caller' : 'Unverified caller'}{ctx?.guestName ? ' · ' + ctx.guestName : ''}</h3>
+			{ctx?.bookingChannel && <span className="badge">{ctx.bookingChannel}</span>}
+		</div>
+		{ctx && <div className="offer-context">
+			<div className="context-pills">
+				{ctx.unitName && <span className="context-pill">{ctx.unitName}</span>}
+				{ctx.arrivalDate && ctx.departureDate && <span className="context-pill">{ctx.arrivalDate} → {ctx.departureDate}</span>}
+				{ctx.reservationId && <span className="context-pill mono">{ctx.reservationId}</span>}
+			</div>
+			<p className="offer-problem"><strong>Problem:</strong> {ctx.problemSummary}</p>
+			{ctx.alreadyCovered.length > 0 && <div className="offer-covered">
+				<span className="context-label">Already covered by AI (don&apos;t repeat)</span>
+				<ul>{ctx.alreadyCovered.slice(0, 2).map((line, idx) => <li key={idx}>{line}</li>)}</ul>
+			</div>}
+		</div>}
+		<p className="muted">{offer.summary}</p>
 		{offer.evidenceIds.length > 0 && <p className="muted">Sources: {offer.evidenceIds.join(', ')}</p>}
 		{unavailable ? <p role="status">This offer is no longer available.</p>
-			: <CallControls call={latest} onResult={call => update({ ...latest, ...call, caseId: latest.caseId })} refresh={refresh} />}
+			: <CallControls call={latest} onResult={call => update({ ...latest, ...call, caseId: latest.caseId, callerContext: latest.callerContext })} refresh={refresh} />}
 		{offer.caseId && <a className="back" href={caseHref(offer.caseId)}>Open case workspace</a>}
 	</article>
 }
@@ -248,10 +271,67 @@ function LiveNotes({
 	</>
 }
 
+function CallerContextCard({
+	context,
+	onAsk,
+}: {
+	context?: CallerContextSummary
+	onAsk: (question: string) => void
+}) {
+	if (!context) return null
+	return <section className="card compact-card caller-context-card" id="caller-context" aria-labelledby="caller-context-title">
+		<div className="card-head">
+			<div className="card-head-left">
+				<h2 id="caller-context-title">Caller &amp; handoff brief</h2>
+				{context.guestName && <span className="badge context-guest-badge">{context.guestName}</span>}
+				{context.unitName && <span className="context-pill">{context.unitName}</span>}
+				{context.arrivalDate && context.departureDate && <span className="context-pill">{context.arrivalDate} → {context.departureDate}</span>}
+				{context.bookingChannel && <span className="context-pill">{context.bookingChannel}</span>}
+			</div>
+			<button
+				type="button"
+				className="secondary compact-btn"
+				onClick={() => onAsk(`Give me a quick 3-bullet call cheat-sheet for ${context.guestName ?? 'this guest'} in ${context.unitName ?? 'this apartment'}, including unit access/equipment notes and any open alerts.`)}
+			>Ask AI for details</button>
+		</div>
+		<div className="context-grid">
+			<div className="context-col">
+				<span className="context-label">What&apos;s happening</span>
+				<p className="context-problem">{context.problemSummary}</p>
+				{context.alreadyCovered.length > 0 && <>
+					<span className="context-label">Already discussed (don&apos;t repeat)</span>
+					<ul className="context-list">
+						{context.alreadyCovered.map((line, idx) => <li key={idx}>{line}</li>)}
+					</ul>
+				</>}
+			</div>
+			<div className="context-col">
+				{context.unitNotes && <>
+					<span className="context-label">Apartment &amp; access notes</span>
+					<p className="context-note">{context.unitNotes}</p>
+				</>}
+				{context.equipmentHighlights.length > 0 && <>
+					<span className="context-label">Unit equipment</span>
+					<div className="context-pills">
+						{context.equipmentHighlights.map((eq, idx) => <span key={idx} className="context-pill">{eq}</span>)}
+					</div>
+				</>}
+				{context.recentAlerts.length > 0 && <>
+					<span className="context-label">Relevant emails &amp; alerts</span>
+					<ul className="context-list context-alerts">
+						{context.recentAlerts.map((line, idx) => <li key={idx}>{line}</li>)}
+					</ul>
+				</>}
+			</div>
+		</div>
+	</section>
+}
+
 function StaffWorkspace({ caseId }: { caseId: string }) {
 	const live = useStaffCase(caseId)
 	const [caseIntel, setCaseIntel] = useState<TimelineIntel>()
 	const [promptSeed, setPromptSeed] = useState<string>()
+	const [callerContext, setCallerContext] = useState<CallerContextSummary>()
 	const item = live.snapshot
 	const call = live.call
 	const waiting = call?.mode === 'handoff_pending'
@@ -261,6 +341,15 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 	const events: TimelineEvent[] = [...live.signals]
 	const blockers = item?.workItems.filter(work => work.blocking && work.status !== 'done') ?? []
 	const caseTitle = item?.workItems[0]?.kind ?? 'Support case'
+	const itemVersion = item?.version ?? 0
+
+	useEffect(() => {
+		let cancelled = false
+		void opsApi.context(caseId).then(data => {
+			if (!cancelled) setCallerContext(data)
+		}).catch(() => undefined)
+		return () => { cancelled = true }
+	}, [caseId, itemVersion])
 
 	if (item) {
 		const first = item.messages[0]
@@ -396,6 +485,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			</a>}
 		</div>}
 		{item && <nav className="quick-tabs workspace-tabs" aria-label="Case workspace sections">
+			{callerContext && <a className="tab-pill" href="#caller-context">Caller brief</a>}
 			<a className={'tab-pill' + (highlights.isHighlighted('proposals') ? ' tab-updated' : '')} href="#ai-actions">
 				{highlights.isHighlighted('proposals') && <span className="live-dot" />}AI Actions
 			</a>
@@ -428,6 +518,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			onIntel={setCaseIntel}
 			onAskCopilot={q => setPromptSeed(q)}
 			primary={<>
+				<CallerContextCard context={callerContext} onAsk={q => setPromptSeed(q)} />
 				<AiActionProposals
 					item={item}
 					callMode={call?.mode}
@@ -465,6 +556,7 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 				subtitle={call ? 'Real-time transcription & ClickHouse RAG' : 'Live RAG assistant & voice handoff'}
 				activeVoice={voiceActive}
 				promptSeed={promptSeed}
+				quickPrompts={midCallPrompts}
 				onPromptConsumed={() => setPromptSeed(undefined)}
 				onQuickAction={handleQuickAction}
 				topContent={<div className="voice-studio-stack">

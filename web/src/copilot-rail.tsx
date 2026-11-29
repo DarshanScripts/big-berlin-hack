@@ -33,6 +33,7 @@ export function CopilotRail({
 	activeVoice,
 	topContent,
 	promptSeed,
+	quickPrompts,
 	onPromptConsumed,
 	onQuickAction,
 }: {
@@ -43,6 +44,7 @@ export function CopilotRail({
 	activeVoice?: boolean
 	topContent?: ReactNode
 	promptSeed?: string
+	quickPrompts?: { label: string; question: string }[]
 	onPromptConsumed?: () => void
 	onQuickAction?: (payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number; scope: 'unit' | 'building' }) => Promise<void>
 }) {
@@ -58,13 +60,19 @@ export function CopilotRail({
 	const [ticketScope, setTicketScope] = useState<'unit' | 'building'>('unit')
 	const [actionStatus, setActionStatus] = useState('')
 	const [savingAction, setSavingAction] = useState(false)
-	const feedRef = useRef<HTMLDivElement>(null)
+	const [freshAnswerId, setFreshAnswerId] = useState<string>('')
+	const ragScrollRef = useRef<HTMLDivElement>(null)
+	const inputRef = useRef<HTMLInputElement>(null)
 	const recRef = useRef<{ stop: () => void } | null>(null)
 
 	useEffect(() => {
-		const el = feedRef.current
+		const el = ragScrollRef.current
 		if (el && (messages.length > 0 || busy)) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
 	}, [messages.length, busy])
+
+	useEffect(() => {
+		if (promptSeed) inputRef.current?.focus()
+	}, [promptSeed])
 
 	const inputText = draft || promptSeed || ''
 
@@ -92,8 +100,10 @@ export function CopilotRail({
 			if (!res.ok) throw new Error('Copilot request failed')
 			const parsed = agentChatResponseSchema.safeParse(await res.json())
 			if (!parsed.success) throw new Error('Unexpected copilot payload')
+			const answerId = 'a-' + Date.now()
+			setFreshAnswerId(answerId)
 			setMessages(prev => [...prev, {
-				id: 'a-' + Date.now(),
+				id: answerId,
 				role: 'assistant',
 				text: parsed.data.reply,
 				citations: parsed.data.citations,
@@ -173,19 +183,35 @@ export function CopilotRail({
 			{(activeVoice || listening) && <div className="voice-waves" aria-hidden="true"><span /><span /><span /><span /></div>}
 		</div>
 
-		<div className="copilot-feed" ref={feedRef}>
+		<div className="copilot-feed">
 			{topContent}
-			{messages.length > 0 && <div className="rag-thread" aria-live="polite">
-				{messages.map(msg => <div key={msg.id} className={'rag-bubble ' + msg.role}>
+		</div>
+
+		<section className="rag-dock" aria-label="Mid-call AI RAG assistant">
+			<div className="rag-dock-head">
+				<strong>Ask AI Copilot (Live RAG)</strong>
+				<span className="muted">Instant search across stay, unit, emails &amp; staff</span>
+			</div>
+			{quickPrompts && quickPrompts.length > 0 && <div className="rag-quick-chips">
+				{quickPrompts.map(item => <button
+					key={item.label}
+					type="button"
+					className="chip-btn rag-chip"
+					disabled={busy}
+					onClick={() => void sendQuestion(item.question)}
+				>{item.label}</button>)}
+			</div>}
+			{(messages.length > 0 || busy) && <div className="rag-thread rag-dock-scroll" aria-live="polite" ref={ragScrollRef}>
+				{messages.map(msg => <div key={msg.id} className={'rag-bubble ' + msg.role + (msg.id === freshAnswerId ? ' item-fresh' : '')}>
 					<p>{msg.text}</p>
 					{msg.citations && msg.citations.length > 0 && <div className="rag-citations">
 						{msg.citations.map(c => <span key={c.id} className="rag-cite" title={c.excerpt}>{c.label}</span>)}
 					</div>}
 					{msg.nextStep && <p className="rag-next">Next: {msg.nextStep}</p>}
 				</div>)}
-				{busy && <div className="rag-bubble assistant"><p className="muted">Searching ClickHouse & records…</p></div>}
+				{busy && <div className="rag-bubble assistant"><p className="muted">Searching stays, unit notes, emails &amp; ClickHouse…</p></div>}
 			</div>}
-		</div>
+		</section>
 
 		{actionStatus && <p className="copilot-toast" role="status">{actionStatus}</p>}
 
@@ -217,10 +243,11 @@ export function CopilotRail({
 		<form className="copilot-composer" onSubmit={e => { e.preventDefault(); void sendQuestion(inputText) }}>
 			{onQuickAction && <button type="button" className="composer-circle" aria-label="Add ticket or email" title="Create ticket with ETA or log email" onClick={() => setMenuOpen(v => !v)}>+</button>}
 			<input
+				ref={inputRef}
 				type="text"
 				value={inputText}
 				onChange={e => { if (promptSeed) onPromptConsumed?.(); setDraft(e.target.value) }}
-				placeholder={listening ? 'Listening… speak your question' : 'Ask RAG copilot about records…'}
+				placeholder={listening ? 'Listening… speak your question' : 'Ask AI anything about stay, unit, emails or policies…'}
 				aria-label="Ask RAG copilot"
 			/>
 			<button type="submit" className="composer-send" disabled={busy || !inputText.trim()} aria-label="Send question">→</button>

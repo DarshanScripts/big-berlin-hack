@@ -261,11 +261,12 @@ def answer_employee_rag(
 
             client = get_genai_client()
             if client is not None:
-                q_terms = {w for w in re.findall(r"[a-z0-9.\-]{3,}", question.lower()) if w not in STOP_WORDS}
+                q_terms = {w for w in re.findall(r"[a-z0-9äöüß.\-]{3,}", question.lower()) if w not in STOP_WORDS}
                 type_rank = {
-                    "conflict": 0, "gmail": 0, "smart_lock": 1, "repair": 1, "unit_notes": 1,
-                    "technician_finding": 0, "guest_confirmation": 1, "auto_text_notification": 1,
-                    "clickhouse": 1, "equipment": 2, "people": 2, "message": 2,
+                    "reservation": 0, "transcript": 0, "conflict": 0, "gmail": 0, "smart_lock": 1,
+                    "repair": 1, "unit_notes": 1, "property_notes": 1, "technician_finding": 0,
+                    "guest_confirmation": 1, "auto_text_notification": 1, "clickhouse": 1,
+                    "knowledge": 1, "equipment": 2, "people": 2, "message": 2,
                 }
                 prioritized_citations = sorted(
                     all_citations,
@@ -275,15 +276,18 @@ def answer_employee_rag(
                     ),
                 )
                 compact_citations = [
-                    {"id": c["id"], "label": c["label"], "excerpt": c["excerpt"][:220]}
-                    for c in prioritized_citations[:12]
+                    {"id": c["id"], "label": c["label"], "excerpt": c["excerpt"][:240]}
+                    for c in prioritized_citations[:16]
                 ]
                 prompt = json.dumps({
                     "instructions": (
-                        "You are Arbio's Employee Operations RAG Copilot. Answer concisely in 1-3 sentences using ONLY "
-                        "the supplied ClickHouse knowledge passages, unit equipment, emails, repairs, messages, and "
-                        "open work items. Prefer current equipment/repair/email records over older knowledge notes. "
-                        "Cite exact citationIds used."
+                        "You are Arbio's Mid-Call Operations RAG Copilot assisting a human staff member who is currently "
+                        "handling a guest. Give a direct, ultra-scannable answer in 1-3 short sentences using ONLY the "
+                        "supplied guest reservation, live call transcript, ClickHouse knowledge passages, unit & property "
+                        "notes, smart lock status, equipment, emails, repairs, staff roster, messages, and open work items. "
+                        "Lead immediately with the exact fact asked for (names, dates, equipment model, lock/keybox note, "
+                        "quote amount, staff on duty, or policy). Prefer current equipment/repair/email/transcript records "
+                        "over older knowledge notes. Cite exact citationIds used."
                     ),
                     "scopeTitle": scope_title,
                     "history": (history or [])[-4:],

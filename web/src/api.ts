@@ -1,6 +1,6 @@
 import type { ZodType } from 'zod'
 import type { StaffAction } from './contracts'
-import { actionReceipt, callPage, callReceipt, casePage, caseProposalsResponse, guestCase, opsCase, opsMetrics, phoneCode, turnReceipt } from './contracts'
+import { actionReceipt, callPage, callReceipt, callerContextSummary, casePage, caseProposalsResponse, guestCase, opsCase, opsMetrics, phoneCode, turnReceipt } from './contracts'
 
 export class ApiError extends Error {
 	readonly status: number
@@ -45,6 +45,7 @@ export const opsApi = {
 		...(mode && { mode }), ...(cursor && { cursor }),
 	}), callPage),
 	get: (id: string) => request(opsCasePath(id), opsCase),
+	context: (id: string) => request(opsCasePath(id) + '/context', callerContextSummary),
 	accept: (id: string, body: Versioned & { allowLiveAssist: boolean }) => request(opsCallPath(id) + '/accept', callReceipt, body),
 	pause: (id: string, body: Versioned) => request(opsCallPath(id) + '/pause-assist', callReceipt, body),
 	action: (id: string, body: StaffAction & Versioned) => request(opsCasePath(id) + '/actions', actionReceipt, body),

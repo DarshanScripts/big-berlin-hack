@@ -122,7 +122,14 @@ export function createFixtureApi() {
 			}
 			if (method === 'GET' && path === '/api/ops/calls') {
 				const mode = url.searchParams.get('mode')
-				return accepted(200, { items: !mode || (offer.mode === mode && !offer.state) ? [offer] : [], nextCursor: null })
+				const s01 = cases.get('case-s01')
+				const enriched = s01 ? { ...offer, callerContext: buildContext(s01) } : offer
+				return accepted(200, { items: !mode || (offer.mode === mode && !offer.state) ? [enriched] : [], nextCursor: null })
+			}
+			if (method === 'POST' && path === '/api/ops/agent/chat') {
+				const scopeId = 'scopeId' in data && typeof data.scopeId === 'string' ? data.scopeId : undefined
+				const question = 'message' in data && typeof data.message === 'string' ? data.message : ''
+				return handleAgentChat(scopeId, question)
 			}
 			if (method === 'POST' && area === 'ops' && resource === 'calls' && recordId === offer.callId) {
 				if (!('expectedVersion' in data) || data.expectedVersion !== offer.version) return failure(409, 'Call version changed.')
@@ -162,10 +169,87 @@ export function createFixtureApi() {
 				emit(item.caseId, { type: 'case.updated', data: {} })
 				return accepted(202, { eventId: id(), caseId: item.caseId })
 			}
+			if (method === 'GET' && area === 'ops' && operation === 'context') return accepted(200, buildContext(item))
 			if (method === 'POST' && area === 'ops' && operation === 'proposals') return buildProposals(item)
 			if (method === 'POST' && area === 'ops' && operation === 'actions') return staffAction(item, data)
 			return failure(404, 'Fixture route not found.')
 		}
+	}
+
+	function buildContext(item: OpsCase) {
+		const isS01 = item.caseId === 'case-s01'
+		const inbound = item.messages.filter(m => m.direction === 'inbound')
+		const outbound = item.messages.filter(m => m.direction === 'outbound')
+		const alreadyCovered: string[] = []
+		if (inbound[0]) alreadyCovered.push(`Guest already reported: "${inbound[0].text}"`)
+		if (outbound.at(-1)) alreadyCovered.push(`AI assistant already replied: "${outbound.at(-1)?.text}"`)
+		if (item.attempts[0]) alreadyCovered.push(`Prior attempt on record: ${item.attempts[0].summary}`)
+		return {
+			guestName: isS01 ? 'Lukas Weber' : 'Clara Hoffmann',
+			reservationId: isS01 ? 'rsv-3eeb36b503f1' : 'rsv-c3c3c18f9dec',
+			listingName: isS01 ? 'Kreuzberg Loft HH 3. OG' : 'Kanalblick Studio 1.2',
+			unitId: item.workItems[0]?.scopeId ?? (isS01 ? 'unt-a80ad179fd0b' : 'unt-467bd4d4d64f'),
+			unitName: isS01 ? 'Kreuzberg Loft HH 3. OG' : 'Kanalblick Studio 1.2',
+			bookingChannel: isS01 ? 'Airbnb' : 'Booking.com',
+			arrivalDate: isS01 ? '2026-11-26' : '2026-11-21',
+			departureDate: isS01 ? '2026-12-01' : '2026-12-03',
+			stayPhase: 'during_stay',
+			unitNotes: isS01
+				? 'Vaillant ecoTEC gas boiler is in the hallway cupboard; spare Rowenta electric heater is in the bedroom closet.'
+				: 'FRITZ!Box 5590 Fiber router is behind the hallway cabinet; backup keybox is by the courtyard entrance.',
+			problemSummary: isS01
+				? 'Heating repair — Gas boiler shows error F.28 and radiators are cold after prior reset.'
+				: `Connectivity check — ${inbound.at(-1)?.text ?? 'Internet outage reported.'}`,
+			alreadyCovered,
+			equipmentHighlights: isS01
+				? ['Vaillant ecoTEC plus Gas Boiler', 'Rowenta Electric Heater (bedroom closet)']
+				: ['FRITZ!Box 5590 Fiber Router', 'Nuki Smart Lock · battery 82%'],
+			priorRepairs: item.attempts.map(a => a.summary),
+			recentAlerts: isS01
+				? ['Unread email from Heizungstechnik GmbH: Replacement quote for Vaillant ecoTEC (4,380 EUR)']
+				: [],
+			openWork: item.workItems.map(w => `${w.kind} · ${w.ownerTeam} (${w.status})`),
+		}
+	}
+
+	function handleAgentChat(scopeId: string | undefined, question: string): FixtureResponse {
+		const item = (scopeId ? cases.get(scopeId) : undefined) ?? cases.get('case-s01')
+		if (!item) return accepted(200, { reply: 'No case loaded.', citations: [], suggestedNextStep: null, source: 'rag_derived' })
+		const ctx = buildContext(item)
+		const q = question.toLowerCase()
+		if (q.includes('duty') || q.includes('staff') || q.includes('who')) {
+			return accepted(200, {
+				reply: 'Berlin Property Management and Guest Communication are on shift (07:00–23:00 daily; single on-call phone line overnight). For heating parts, escalate to Berlin Property Management.',
+				citations: [{ id: 'person-ops', sourceType: 'people', label: 'Guest Communication', excerpt: 'Shifts 07:00 to 23:00 every day; Berlin Property Management handles heating.' }],
+				suggestedNextStep: 'Use AI suggested actions to contact the verified heating contractor or open a Central Ops relocation check.',
+				source: 'rag_derived',
+			})
+		}
+		if (q.includes('guest') || q.includes('stay') || q.includes('who is') || q.includes('reservation')) {
+			return accepted(200, {
+				reply: `Guest is ${ctx.guestName} in ${ctx.unitName} (${ctx.bookingChannel}, ${ctx.arrivalDate} to ${ctx.departureDate}). Issue already reported: ${ctx.problemSummary}`,
+				citations: [{ id: 'res-' + ctx.reservationId, sourceType: 'reservation', label: `Guest & stay (${ctx.guestName})`, excerpt: `${ctx.unitName} · ${ctx.arrivalDate} to ${ctx.departureDate}` }],
+				suggestedNextStep: 'Skip repeating intake questions and address their latest request directly.',
+				source: 'rag_derived',
+			})
+		}
+		if (q.includes('email') || q.includes('repair') || q.includes('quote') || q.includes('prior')) {
+			return accepted(200, {
+				reply: `${ctx.priorRepairs[0] ?? 'Prior visit logged.'} ${ctx.recentAlerts[0] ?? 'No unread emails on file.'}`,
+				citations: item.evidence.slice(0, 2).map(e => ({ id: e.evidenceId, sourceType: e.sourceType, label: e.sourceRecordId, excerpt: e.excerpt })),
+				suggestedNextStep: 'Keep the blocking repair open until the contractor confirms part availability.',
+				source: 'rag_derived',
+			})
+		}
+		return accepted(200, {
+			reply: `${ctx.unitName} records: ${ctx.unitNotes} Equipment: ${ctx.equipmentHighlights.join(', ')}.`,
+			citations: [
+				{ id: 'unit-' + ctx.unitId, sourceType: 'unit_notes', label: ctx.unitName, excerpt: ctx.unitNotes },
+				...item.evidence.slice(0, 1).map(e => ({ id: e.evidenceId, sourceType: e.sourceType, label: e.sourceRecordId, excerpt: e.excerpt })),
+			],
+			suggestedNextStep: 'Share the verified unit details directly with the caller.',
+			source: 'rag_derived',
+		})
 	}
 
 	function buildProposals(item: OpsCase): FixtureResponse {

@@ -73,6 +73,9 @@ class CallRuntimeState:
     case_id: str | None = None
     unit_id: str | None = None
     unit_name: str | None = None
+    guest_name: str | None = None
+    stay_window: str | None = None
+    last_caller_issue: str = ""
     mode: str = "unverified"
     version: int = 1
     caller_consented: bool = True
@@ -136,11 +139,17 @@ class ArbioCallCoordinator:
             self.state.reservation_id = resolved.get("reservationId")
             self.state.case_id = resolved.get("caseId")
             self.state.unit_id = resolved.get("unitId")
-            self.state.unit_name = resolved.get("unitName")
+            self.state.unit_name = resolved.get("unitName") or resolved.get("listingName")
+            self.state.guest_name = resolved.get("guestName")
+            if resolved.get("arrivalDate") and resolved.get("departureDate"):
+                self.state.stay_window = f"{resolved['arrivalDate']} to {resolved['departureDate']}"
             self.state.facts = list(resolved.get("facts") or [])
             self.state.evidence_ids = [str(f["evidenceId"]) for f in self.state.facts[:4] if f.get("evidenceId")]
             self.state.mode = "autonomous"
             self.state.caller_consented = True
+            who = self.state.guest_name or "Verified caller"
+            place = self.state.unit_name or self.state.reservation_id
+            stay = f" ({self.state.stay_window})" if self.state.stay_window else ""
             await self.client.register_call(
                 call_id=self.state.call_id,
                 livekit_room=self.state.livekit_room,
@@ -149,7 +158,7 @@ class ArbioCallCoordinator:
                 case_id=self.state.case_id,
                 mode="autonomous",
                 caller_consented=True,
-                summary=f"Verified caller for {self.state.unit_name or self.state.reservation_id}.",
+                summary=f"{who} in {place}{stay}.",
                 evidence_ids=self.state.evidence_ids,
             )
             log.info(
@@ -278,7 +287,11 @@ class ArbioCallCoordinator:
             return "Handoff already active."
         self.state.mode = "handoff_pending"
         self.state.version += 1
-        self.state.summary = f"Caller requested assistance ({reason})."
+        who = self.state.guest_name or ("Verified caller" if self.state.reservation_id else "Unverified caller")
+        place = f" · {self.state.unit_name}" if self.state.unit_name else ""
+        stay = f" ({self.state.stay_window})" if self.state.stay_window else ""
+        issue = f" — {self.state.last_caller_issue[:140]}" if self.state.last_caller_issue else ""
+        self.state.summary = f"{who}{place}{stay}{issue} ({reason})."
         call_data = {
             "callId": self.state.call_id,
             "caseId": self.state.case_id,
@@ -400,6 +413,9 @@ class ArbioCallCoordinator:
 
         if self.state.case_id is None and is_filler_greeting(redacted):
             return {"action": "filler"}
+
+        if not is_filler_greeting(redacted):
+            self.state.last_caller_issue = redacted
 
         handoff_reason = detect_handoff_reason(redacted)
         if self.state.case_id is None and self.state.reservation_id:

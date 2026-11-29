@@ -184,6 +184,9 @@ def test_scenario4_layer2_handoff_staff_takeover_live_assist_pause_and_cleanup()
         "reservationId": "rsv-s01",
         "caseId": "case-s01",
         "unitName": "Loft 31",
+        "guestName": "Lukas Weber",
+        "arrivalDate": "2026-11-26",
+        "departureDate": "2026-12-01",
         "facts": [],
     }
     coord = ArbioCallCoordinator(client=client, call_id="sip-bbh-l2", livekit_room="sip-bbh-l2")
@@ -194,7 +197,9 @@ def test_scenario4_layer2_handoff_staff_takeover_live_assist_pause_and_cleanup()
     )
     assert esc["action"] == "handoff"
     assert coord.state.mode == "handoff_pending"
-    assert any(ev["event_type"] == "handoff.requested" for ev in client.events)
+    handoff_ev = next(ev for ev in client.events if ev["event_type"] == "handoff.requested")
+    assert "Lukas Weber" in handoff_ev["data"]["summary"]
+    assert "Loft 31" in handoff_ev["data"]["summary"]
 
     mode = asyncio.run(coord.on_staff_joined())
     assert mode == "staff_assist"

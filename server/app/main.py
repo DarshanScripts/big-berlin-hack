@@ -1,6 +1,7 @@
 import asyncio
 import hmac
 import json
+import re
 from collections import deque
 from itertools import count
 from threading import Lock
@@ -15,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
 
 from . import contracts as c, outreach
+from .case_context import build_case_context
 from .intelligence import (
     Channel,
     EventState,
@@ -383,6 +385,21 @@ def get_ops_case(case_id: str, user=Depends(staff)):
         return case_record(db, case_id, user)[1]
 
 
+@app.get("/api/ops/cases/{case_id}/context", response_model=c.CallerContextSummary)
+def get_ops_case_context(case_id: str, user=Depends(staff)):
+    with transaction() as db:
+        row, snap = case_record(db, case_id, user)
+        ctx = build_case_context(
+            db,
+            org_id=row["org"],
+            case_id=case_id,
+            reservation_id=row["reservation"],
+            unit_id=row["unit"],
+            snapshot=snap,
+        )
+    return c.CallerContextSummary.model_validate(ctx)
+
+
 @app.post("/api/ops/cases/{case_id}/proposals", response_model=c.CaseProposalsResponse)
 async def get_case_proposals(
     case_id: str,
@@ -719,14 +736,32 @@ def consume_phone_code(body: VoiceCode):
 def list_calls(mode: c.CallMode | None = None, user=Depends(staff)):
     with transaction() as db:
         rows = db.execute(
-            """SELECT snapshot FROM cases WHERE org=? AND json_extract(snapshot,'$.ownerTeam')=?
+            """SELECT id, org, reservation, unit, snapshot FROM cases WHERE org=? AND json_extract(snapshot,'$.ownerTeam')=?
                AND json_type(snapshot,'$.activeCall')='object'""", (user["org"], user["team"]),
         ).fetchall()
         unlinked = db.execute(
             "SELECT payload FROM unlinked_calls WHERE org=?", (user["org"],)
         ).fetchall()
-    items = [c.CallState.model_validate(json.loads(row["snapshot"])["activeCall"]) for row in rows]
-    items.extend(c.CallState.model_validate(json.loads(row["payload"])) for row in unlinked)
+        items = []
+        for row in rows:
+            snap = json.loads(row["snapshot"])
+            call_data = dict(snap["activeCall"])
+            call_data["callerContext"] = build_case_context(
+                db,
+                org_id=row["org"],
+                case_id=row["id"],
+                reservation_id=row["reservation"],
+                unit_id=row["unit"],
+                snapshot=snap,
+            )
+            items.append(c.CallState.model_validate(call_data))
+        for row in unlinked:
+            call_data = dict(json.loads(row["payload"]))
+            call_data.setdefault("callerContext", {
+                "problemSummary": call_data.get("summary") or "Unverified caller waiting for assistance.",
+                "alreadyCovered": ["Caller is not linked to a reservation yet — ask for their 6-digit code, name, or apartment."],
+            })
+            items.append(c.CallState.model_validate(call_data))
     return c.CallPage(items=[item for item in items if not mode or item.mode == mode], nextCursor=None)
 
 
@@ -1061,6 +1096,41 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
             unit_ids = [row["unit"]]
             reservation_ids = [row["reservation"]]
             work_items = snap.get("workItems", [])
+            case_ctx = build_case_context(
+                db,
+                org_id=row["org"],
+                case_id=body.scopeId,
+                reservation_id=row["reservation"],
+                unit_id=row["unit"],
+                snapshot=snap,
+            )
+            res_summary_parts = [
+                f"Guest: {case_ctx['guestName']}" if case_ctx.get("guestName") else None,
+                f"Reservation: {row['reservation']}",
+                f"Unit: {case_ctx['unitName']}" if case_ctx.get("unitName") else f"Unit: {row['unit']}",
+                f"Stay: {case_ctx['arrivalDate']} to {case_ctx['departureDate']}" if case_ctx.get("arrivalDate") else None,
+                f"Channel: {case_ctx['bookingChannel']}" if case_ctx.get("bookingChannel") else None,
+                f"Phase: {case_ctx['stayPhase']}" if case_ctx.get("stayPhase") else None,
+            ]
+            context_records.append({
+                "id": f"reservation-{row['reservation']}",
+                "sourceType": "reservation",
+                "label": f"Guest & stay ({case_ctx.get('guestName') or row['reservation']})",
+                "excerpt": " · ".join(p for p in res_summary_parts if p),
+            })
+            seg_rows = db.execute(
+                "SELECT id, data FROM events WHERE case_id=? AND type='transcript.segment' ORDER BY seq",
+                (body.scopeId,),
+            ).fetchall()
+            for srow in seg_rows[-16:]:
+                sd = json.loads(srow["data"])
+                if sd.get("isFinal") and sd.get("text"):
+                    context_records.append({
+                        "id": f"tr-{srow['id'][:8]}",
+                        "sourceType": "transcript",
+                        "label": f"Call transcript ({sd.get('speaker', 'caller')})",
+                        "excerpt": sd["text"],
+                    })
             for ev in snap.get("evidence", [])[-10:]:
                 context_records.append({
                     "id": ev["evidenceId"],
@@ -1068,12 +1138,27 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                     "label": ev["sourceRecordId"],
                     "excerpt": ev["excerpt"],
                 })
-            for msg in snap.get("messages", [])[-6:]:
+            for msg in snap.get("messages", [])[-8:]:
                 context_records.append({
                     "id": f"msg-{msg['messageId'][:8]}",
                     "sourceType": "message",
                     "label": "Guest" if msg["direction"] == "inbound" else "Support",
                     "excerpt": msg["text"],
+                })
+            contact_rows = db.execute(
+                "SELECT id, email, phone FROM cases_contacts WHERE org=? AND reservation=?",
+                (row["org"], row["reservation"]),
+            ).fetchall()
+            if contact_rows:
+                clist = ", ".join(
+                    f"{cr['id']} ({'/'.join(ch for ch in ('email' if cr['email'] else '', 'phone' if cr['phone'] else '') if ch)})"
+                    for cr in contact_rows
+                )
+                context_records.append({
+                    "id": f"contacts-{row['reservation'][:8]}",
+                    "sourceType": "people",
+                    "label": "Verified case contacts",
+                    "excerpt": f"Verified reachable contacts for this case: {clist}",
                 })
         elif body.scopeType == "situation" and body.scopeId:
             srow = db.execute(
@@ -1106,29 +1191,115 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
             for r in list(high_rows) + list(equip_rows):
                 d = json.loads(r["data"])
                 if r["kind"] == "email":
-                    excerpt = f"{'UNREAD ' if not d.get('read') else ''}From {d.get('fromName')}: {d.get('subject')} — {d.get('body', '')[:220]}"
+                    excerpt = f"{'UNREAD ' if not d.get('read') else ''}From {d.get('fromName')}: {d.get('subject')} — {d.get('body', '')[:260]}"
                     context_records.append({"id": f"email-{r['id']}", "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt})
                 elif r["kind"] == "smart_lock":
-                    excerpt = f"Lock {d.get('name')} ({d.get('provider')}): battery={d.get('batteryLevel')}%, state={d.get('lockState')}"
+                    excerpt = f"Lock {d.get('name')} ({d.get('provider')}): battery={d.get('batteryLevel')}%, state={d.get('lockState')}, status={d.get('status')}"
                     context_records.append({"id": f"lock-{r['id']}", "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt})
                 elif r["kind"] == "conflict":
                     context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", "")})
-                elif r["kind"] == "units" and d.get("notes"):
-                    context_records.append({"id": f"unit-{r['id']}", "sourceType": "unit_notes", "label": d.get("name") or "Unit notes", "excerpt": d["notes"]})
+                elif r["kind"] == "units":
+                    meta = ", ".join(filter(None, [
+                        f"maxOccupancy={d.get('maxOccupancy')}" if d.get("maxOccupancy") is not None else None,
+                        f"bedrooms={d.get('bedrooms')}" if d.get("bedrooms") is not None else None,
+                        f"maxPets={d.get('maxPetsAllowed')}" if d.get("maxPetsAllowed") is not None else None,
+                    ]))
+                    notes_text = " · ".join(filter(None, [meta, d.get("notes") or ""]))
+                    if notes_text:
+                        context_records.append({"id": f"unit-{r['id']}", "sourceType": "unit_notes", "label": d.get("name") or "Unit notes", "excerpt": notes_text[:400]})
                 else:
-                    excerpt = " · ".join(str(d[k]) for k in ("name", "brand", "model", "status", "statusNote", "statusName", "notes", "description") if d.get(k))
+                    excerpt = " · ".join(str(d[k]) for k in ("name", "brand", "model", "status", "statusNote", "statusName", "notes", "description", "location") if d.get(k))
                     if excerpt:
                         context_records.append({"id": f"{r['kind']}-{r['id']}", "sourceType": r["kind"], "label": d.get("name") or r["kind"], "excerpt": excerpt})
+
+        scope_hierarchy = list(unit_ids)
+        if unit_ids:
+            hrows = db.execute(
+                "SELECT id, kind, data FROM source_records WHERE org=? AND kind IN ('units','properties')",
+                (user["org"],),
+            ).fetchall()
+            hierarchy = {}
+            prop_notes: dict[str, tuple[str, str]] = {}
+            for r in hrows:
+                d = json.loads(r["data"])
+                if d.get("pmsId") is not None:
+                    hierarchy[d["pmsId"]] = (r["id"], d.get("parent"))
+                if r["kind"] == "properties" and d.get("notes"):
+                    prop_notes[r["id"]] = (d.get("name") or d.get("layer") or "Property notes", str(d["notes"])[:320])
+            for uid in list(unit_ids):
+                for start, parent in hierarchy.values():
+                    if start == uid:
+                        while parent in hierarchy:
+                            sid, parent = hierarchy[parent]
+                            if sid in scope_hierarchy:
+                                break
+                            scope_hierarchy.append(sid)
+                            if sid in prop_notes:
+                                plabel, ptext = prop_notes[sid]
+                                context_records.append({"id": f"prop-{sid}", "sourceType": "property_notes", "label": plabel, "excerpt": ptext})
+                        break
+
+        q_lower = body.message.lower()
+        q_tokens = [w for w in re.findall(r"[a-z0-9äöüß.\-]{3,}", q_lower) if w not in {"the", "and", "for", "with", "what", "when", "where", "how", "who", "this", "that", "does", "have", "from", "about", "there", "please", "tell", "check", "guest", "unit", "case"}]
+
         people_rows = db.execute(
-            "SELECT id, data FROM source_records WHERE org=? AND kind='person' LIMIT 35",
+            "SELECT id, data FROM source_records WHERE org=? AND kind='person' LIMIT 40",
             (user["org"],),
         ).fetchall()
-        q_lower = body.message.lower()
-        if any(w in q_lower for w in ("who", "staff", "duty", "saturday", "weekend", "italian", "german", "french", "technician", "cleaner", "owner", "contact")):
+        if any(w in q_lower for w in ("who", "staff", "duty", "saturday", "sunday", "weekend", "shift", "night", "italian", "german", "french", "technician", "cleaner", "owner", "contact", "team", "escalat")):
             for pr in people_rows:
                 pd = json.loads(pr["data"])
                 excerpt = f"{pd.get('name')} ({pd.get('type')}, {pd.get('city') or 'Remote'}) · langs={','.join(pd.get('languages') or [])} · {pd.get('availability') or pd.get('description') or ''}"
                 context_records.append({"id": f"person-{pr['id'][:8]}", "sourceType": "people", "label": pd.get("name") or "Person", "excerpt": excerpt})
+
+        krows = db.execute(
+            "SELECT id, data FROM source_records WHERE org=? AND kind='knowledge' LIMIT 40",
+            (user["org"],),
+        ).fetchall()
+        scored_k = []
+        for kr in krows:
+            kd = json.loads(kr["data"])
+            blob = f"{kd.get('title') or ''} {kd.get('summary') or ''} {kd.get('body') or ''}".lower()
+            hits = sum(1 for tok in q_tokens if tok in blob)
+            if hits > 0 or not context_records:
+                scored_k.append((hits, kr["id"], kd))
+        scored_k.sort(key=lambda item: -item[0])
+        for _hits, kid, kd in scored_k[:6]:
+            context_records.append({
+                "id": f"kn-{kid}",
+                "sourceType": "knowledge",
+                "label": kd.get("title") or kid,
+                "excerpt": (kd.get("summary") or kd.get("body") or "")[:300],
+            })
+
+        if q_tokens:
+            extra_rows = db.execute(
+                "SELECT id, kind, data FROM source_records WHERE org=? AND kind IN ('email','repair','smart_lock','conflict','units') LIMIT 120",
+                (user["org"],),
+            ).fetchall()
+            known_ids = {rec["id"] for rec in context_records}
+            scored_extra = []
+            for xr in extra_rows:
+                raw_data = xr["data"]
+                low_data = raw_data.lower()
+                hits = sum(1 for tok in q_tokens if tok in low_data)
+                if hits >= 2 or (hits >= 1 and len(q_tokens) == 1):
+                    scored_extra.append((hits, xr["id"], xr["kind"], raw_data))
+            scored_extra.sort(key=lambda item: -item[0])
+            for _hits, xid, xkind, raw_data in scored_extra[:5]:
+                rec_id = f"org-{xkind}-{xid[:10]}"
+                if rec_id in known_ids:
+                    continue
+                xd = json.loads(raw_data)
+                label = xd.get("subject") or xd.get("name") or xkind
+                snippet = xd.get("summary") or xd.get("notes") or xd.get("body") or raw_data
+                context_records.append({
+                    "id": rec_id,
+                    "sourceType": "gmail" if xkind == "email" else xkind,
+                    "label": f"{xkind} · {str(label)[:36]}",
+                    "excerpt": str(snippet)[:240],
+                })
+
         if reservation_ids:
             mrows = db.execute(
                 "SELECT id, data FROM source_records WHERE org=? AND kind='message' AND json_extract(data,'$.reservation') IN (SELECT value FROM json_each(?)) ORDER BY effective_at DESC LIMIT 8",
@@ -1138,31 +1309,6 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
                 d = json.loads(r["data"])
                 if d.get("text"):
                     context_records.append({"id": f"msg-{r['id']}", "sourceType": d.get("channel") or "message", "label": d.get("direction", "message"), "excerpt": d["text"]})
-
-        scope_hierarchy = list(unit_ids)
-        if unit_ids:
-            hrows = db.execute(
-                "SELECT id, data FROM source_records WHERE org=? AND kind IN ('units','properties')",
-                (user["org"],),
-            ).fetchall()
-            hierarchy = {d["pmsId"]: (r["id"], d.get("parent")) for r in hrows if (d := json.loads(r["data"])).get("pmsId") is not None}
-            for uid in list(unit_ids):
-                for start, parent in hierarchy.values():
-                    if start == uid:
-                        while parent in hierarchy:
-                            sid, parent = hierarchy[parent]
-                            if sid in scope_hierarchy:
-                                break
-                            scope_hierarchy.append(sid)
-                        break
-        elif not context_records:
-            krows = db.execute(
-                "SELECT id, data FROM source_records WHERE org=? AND kind='knowledge' LIMIT 8",
-                (user["org"],),
-            ).fetchall()
-            for r in krows:
-                d = json.loads(r["data"])
-                context_records.append({"id": f"kn-{r['id']}", "sourceType": "knowledge", "label": d.get("title") or r["id"], "excerpt": d.get("summary") or d.get("body", "")[:220]})
 
     knowledge_hits: list[dict] = []
     if use_ch and scope_hierarchy:
@@ -1596,6 +1742,11 @@ def resolve_voice_caller(body: CallerResolveRequest):
             "SELECT unit, data FROM reservations WHERE id=? AND org=?",
             (reservation_id, org_id),
         ).fetchone()
+        r_src = db.execute(
+            "SELECT data FROM source_records WHERE org=? AND kind='reservation' AND id=?",
+            (org_id, reservation_id),
+        ).fetchone()
+        r_meta = json.loads(r_src["data"]) if r_src else (json.loads(res_row["data"]) if res_row else {})
         unit_id = res_row["unit"] if res_row else None
         unit_name = None
         facts: list[dict] = []
@@ -1629,6 +1780,10 @@ def resolve_voice_caller(body: CallerResolveRequest):
         "caseId": case_id,
         "unitId": unit_id,
         "unitName": unit_name,
+        "guestName": r_meta.get("guestName"),
+        "listingName": r_meta.get("listing"),
+        "arrivalDate": r_meta.get("arrivalDate"),
+        "departureDate": r_meta.get("departureDate"),
         "facts": facts,
     }
 

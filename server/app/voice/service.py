@@ -15,6 +15,7 @@ import httpx
 from fastapi import APIRouter, FastAPI, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from app.case_context import build_case_context, build_spoken_whisper_brief
 from app.store import Problem, new_id, now, settings, transaction
 from app.voice.dtmf import InbandDtmfDecoder
 from app.voice.gradium_adapter import GradiumSpeechAdapter
@@ -313,6 +314,24 @@ class VoiceService:
         staff_token = secrets.token_urlsafe(18)
         session.staff_leg_token = staff_token
         self.by_leg_token[staff_token] = call_id
+        brief = (session.summary or "Verified guest waiting for handoff.")[:240]
+        if case_id:
+            with transaction() as db:
+                crow = db.execute(
+                    "SELECT id, org, reservation, unit, snapshot FROM cases WHERE id=? AND org=?",
+                    (case_id, org_id),
+                ).fetchone()
+                if crow:
+                    ctx = build_case_context(
+                        db,
+                        org_id=crow["org"],
+                        case_id=crow["id"],
+                        reservation_id=crow["reservation"],
+                        unit_id=crow["unit"],
+                        snapshot=json.loads(crow["snapshot"]),
+                    )
+                    brief = build_spoken_whisper_brief(ctx)
+
         if session.livekit_room and self.livekit.is_configured:
             route = await self.livekit.create_direct_room_bridge(
                 room_name=session.livekit_room,
@@ -330,7 +349,6 @@ class VoiceService:
                     "version": session.version,
                 },
             )
-            brief = (session.summary or "Verified guest waiting for handoff.")[:240]
             event_url = f"{settings.public_webhook_base_url.rstrip('/')}/webhooks/vonage/events/{staff_token}"
             result = await self.livekit.place_vonage_sip_call(
                 to_number=staff_phone,
@@ -339,7 +357,7 @@ class VoiceService:
                 event_url=event_url,
             )
         else:
-            ncco = ncco_staff_accept_prompt(settings.public_webhook_base_url, staff_token, session.summary)
+            ncco = ncco_staff_accept_prompt(settings.public_webhook_base_url, staff_token, brief)
             result = await self.vonage.create_outbound_call(
                 to_number=staff_phone,
                 leg_token=staff_token,
