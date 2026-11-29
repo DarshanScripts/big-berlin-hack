@@ -475,3 +475,72 @@ def test_clickhouse_outage_fallback_and_sqlite_vector_mirror(deep_env, monkeypat
         assert len(hits) == 1
         assert hits[0][0] == "kne-mirror-test"
         assert isinstance(hits[0][2], datetime)
+
+
+def test_vonage_wsbridge_handshake_clock_skew_and_speech_code_fallback(deep_env):
+    with TestClient(app) as guest, TestClient(app) as staff, TestClient(app) as hook:
+        _login(guest, "guest", S01_RESV)
+        _login(staff, "staff", phone="+491550000999")
+        pcode = guest.post("/api/guest/phone-code", headers=BROWSER, json={}).json()["code"]
+
+        ans_body = json.dumps({"uuid": "leg-wsb-1"}).encode()
+        future_iat_tok = jwt.encode(
+            {"payload_hash": hashlib.sha256(ans_body).hexdigest(), "iat": int(time.time()) + 5, "exp": int(time.time()) + 300},
+            VOICE_SECRET,
+            algorithm="HS256",
+        )
+        ans = hook.post(
+            "/webhooks/vonage/answer",
+            content=ans_body,
+            headers={"Authorization": f"Bearer {future_iat_tok}", "Content-Type": "application/json"},
+        )
+        assert ans.status_code == 200
+        assert "speech" in ans.json()[1]["type"]
+        leg_token = ans.json()[1]["eventUrl"][0].split("/webhooks/vonage/input/")[1].split("?")[0]
+
+        word_map = {"0": "zero", "1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six", "7": "seven", "8": "eight", "9": "nine"}
+        spoken = " ".join(word_map[ch] for ch in pcode)
+        code_body = json.dumps({"uuid": None, "dtmf": {"digits": "", "timed_out": True}, "speech": {"results": [{"text": spoken}]}}).encode()
+        r_code = hook.post(
+            f"/webhooks/vonage/input/{leg_token}?step=code",
+            content=code_body,
+            headers={"Authorization": _sign_vonage(code_body)},
+        )
+        assert r_code.status_code == 200
+        assert "Reservation verified" in r_code.json()[0]["text"]
+
+        con_body = json.dumps({"uuid": None, "dtmf": {"digits": ""}, "speech": {"results": [{"text": "yes"}]}}).encode()
+        r_con = hook.post(
+            f"/webhooks/vonage/input/{leg_token}?step=consent",
+            content=con_body,
+            headers={"Authorization": _sign_vonage(con_body)},
+        )
+        assert r_con.status_code == 200
+        ep = next(a for a in r_con.json() if a["action"] == "connect")["endpoint"][0]
+        media_tok = ep["uri"].split("/webhooks/vonage/media/")[1]
+
+        with hook.websocket_connect(
+            f"/webhooks/vonage/media/{media_tok}",
+            headers={"Sec-WebSocket-Protocol": "WSBRIDGE"},
+        ) as ws:
+            ws.send_text(json.dumps({
+                "event": "websocket:connected",
+                "content-type": "audio/l16;rate=16000",
+                **ep["headers"],
+            }))
+            ws.send_text(json.dumps({
+                "event": "transcript",
+                "text": "The boiler shows F.28 and radiators are cold.",
+                "isFinal": True,
+            }))
+            case_id = None
+            for _ in range(50):
+                items = staff.get("/api/ops/cases").json()["items"]
+                if items:
+                    case_id = items[0]["caseId"]
+                    snap = staff.get(f"/api/ops/cases/{case_id}").json()
+                    if len(snap["messages"]) >= 2:
+                        break
+                time.sleep(0.05)
+            assert case_id is not None
+

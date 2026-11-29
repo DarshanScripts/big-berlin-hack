@@ -29,6 +29,7 @@ def verify_vonage_signature(
             token,
             signature_secret,
             algorithms=["HS256"],
+            leeway=30,
             options={"verify_aud": False},
         )
     except jwt.PyJWTError as exc:
@@ -98,15 +99,21 @@ def ncco_inbound_disclosure(webhook_base: str, leg_token: str) -> list[dict[str,
         {
             "action": "talk",
             "text": (
-                "Welcome to Arbio guest support. This call uses an automated assistant. "
-                "Enter your six digit reservation code followed by pound, or press zero to speak with a team member."
+                "Welcome to Arbio support. This call uses an automated assistant. "
+                "Enter or say your six digit code now, or press zero for a team member."
             ),
             "bargeIn": True,
         },
         {
             "action": "input",
-            "type": ["dtmf"],
-            "dtmf": {"maxDigits": 6, "submitOnHash": True, "timeOut": 8},
+            "type": ["dtmf", "speech"],
+            "dtmf": {"maxDigits": 7, "submitOnHash": True, "timeOut": 10},
+            "speech": {
+                "language": "en-US",
+                "endOnSilence": 2.0,
+                "maxDuration": 10,
+                "context": ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
+            },
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=code"],
             "eventMethod": "POST",
         },
@@ -119,15 +126,16 @@ def ncco_collect_consent(webhook_base: str, leg_token: str) -> list[dict[str, An
         {
             "action": "talk",
             "text": (
-                "Your reservation is verified. Press 1 to consent to AI transcription and live assistance. "
-                "Press 2 to decline transcription and connect directly to a person."
+                "Reservation verified. Press or say 1 to consent to AI transcription and live assistance. "
+                "Press or say 2 to decline and connect directly to a person."
             ),
             "bargeIn": True,
         },
         {
             "action": "input",
-            "type": ["dtmf"],
-            "dtmf": {"maxDigits": 1, "timeOut": 8},
+            "type": ["dtmf", "speech"],
+            "dtmf": {"maxDigits": 1, "timeOut": 10},
+            "speech": {"language": "en-US", "endOnSilence": 1.5, "maxDuration": 8, "context": ["one", "two", "yes", "no"]},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=consent"],
             "eventMethod": "POST",
         },
@@ -176,13 +184,14 @@ def ncco_staff_accept_prompt(webhook_base: str, leg_token: str, brief: str) -> l
     return [
         {
             "action": "talk",
-            "text": f"Arbio handoff brief. {safe_brief} Press 1 to accept and join the caller.",
+            "text": f"Arbio handoff brief. {safe_brief} Press or say 1 to accept and join the caller.",
             "bargeIn": True,
         },
         {
             "action": "input",
-            "type": ["dtmf"],
-            "dtmf": {"maxDigits": 1, "timeOut": 12},
+            "type": ["dtmf", "speech"],
+            "dtmf": {"maxDigits": 1, "timeOut": 10},
+            "speech": {"language": "en-US", "endOnSilence": 1.5, "maxDuration": 8, "context": ["one", "yes", "accept", "two", "no"]},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=staff_accept"],
             "eventMethod": "POST",
         },
@@ -196,14 +205,15 @@ def ncco_outbound_disclosure(webhook_base: str, leg_token: str, purpose: str) ->
             "action": "talk",
             "text": (
                 f"Hello from Arbio property operations regarding {purpose}. "
-                "Press 1 to confirm and hear the details, or press 2 to decline."
+                "Press or say 1 to confirm and hear the details, or press 2 to decline."
             ),
             "bargeIn": True,
         },
         {
             "action": "input",
-            "type": ["dtmf"],
+            "type": ["dtmf", "speech"],
             "dtmf": {"maxDigits": 1, "timeOut": 10},
+            "speech": {"language": "en-US", "endOnSilence": 1.5, "maxDuration": 8, "context": ["one", "yes", "two", "no"]},
             "eventUrl": [f"{base}/webhooks/vonage/input/{leg_token}?step=outbound_confirm"],
             "eventMethod": "POST",
         },

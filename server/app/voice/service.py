@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -62,6 +63,47 @@ class VoiceCallSession:
     stt_tasks: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     sequence: int = 0
     buffer_cleared_count: int = 0
+
+
+SPOKEN_DIGITS = {
+    "zero": "0", "oh": "0", "o": "0",
+    "one": "1", "won": "1",
+    "two": "2", "to": "2", "too": "2",
+    "three": "3", "tree": "3",
+    "four": "4", "for": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8", "ate": "8",
+    "nine": "9",
+}
+
+
+def _extract_input_digits(payload: dict[str, Any], *, allow_yes_no: bool = False) -> str:
+    dtmf = payload.get("dtmf") or {}
+    raw_dtmf = str(dtmf.get("digits") if isinstance(dtmf, dict) else dtmf or "")
+    cleaned = re.sub(r"[^0-9]", "", raw_dtmf)
+    if cleaned:
+        return cleaned
+    speech = payload.get("speech") or {}
+    results = speech.get("results") if isinstance(speech, dict) else []
+    if not isinstance(results, list) or not results:
+        return ""
+    text = str((results[0] or {}).get("text") or "").lower().strip()
+    if not text:
+        return ""
+    if allow_yes_no:
+        if any(w in text.split() for w in ("yes", "accept", "agree", "confirm", "yeah", "ok", "okay")):
+            return "1"
+        if any(w in text.split() for w in ("no", "decline", "cancel", "nope")):
+            return "2"
+    digits: list[str] = []
+    for token in re.findall(r"[a-z0-9]+", text):
+        if token.isdigit():
+            digits.append(token)
+        elif token in SPOKEN_DIGITS:
+            digits.append(SPOKEN_DIGITS[token])
+    return "".join(digits)
 
 
 class VoiceService:
@@ -719,8 +761,6 @@ class VoiceService:
                 request.headers.get("authorization"), raw, settings.vonage_webhook_signature_secret
             )
             payload = json.loads(raw.decode("utf-8")) if raw else {}
-            dtmf = payload.get("dtmf") or {}
-            digits = str(dtmf.get("digits") if isinstance(dtmf, dict) else dtmf or "").strip()
             leg_uuid = str(payload.get("uuid") or "")
 
             call_id = self.by_leg_token.get(leg_token)
@@ -728,6 +768,7 @@ class VoiceService:
                 raise Problem(404, "call_missing", "Call leg not found.")
             session = self.sessions[call_id]
             is_staff_leg = session.staff_leg_token == leg_token
+            digits = _extract_input_digits(payload, allow_yes_no=(step != "code" or is_staff_leg))
 
             if step == "staff_accept" or is_staff_leg:
                 if digits == "1":
@@ -831,11 +872,20 @@ class VoiceService:
         async def vonage_media(websocket: WebSocket, media_token: str) -> None:
             auth_header = websocket.headers.get("authorization")
             expected_leg_uuid = websocket.headers.get("x-arbio-leg-uuid")
+            requested_protos = [
+                p.strip()
+                for p in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
+                if p.strip()
+            ]
+            subprotocol = requested_protos[0] if requested_protos else None
+            ws_headers_present = bool(auth_header)
+
             try:
-                if settings.vonage_webhook_signature_secret:
+                if ws_headers_present and settings.vonage_webhook_signature_secret:
                     verify_vonage_signature(auth_header, b"", settings.vonage_webhook_signature_secret)
-                call_id, leg_role, _ = consume_media_token(
-                    media_token, expected_leg_uuid=expected_leg_uuid
+                call_id, leg_role, token_leg_uuid = consume_media_token(
+                    media_token,
+                    expected_leg_uuid=expected_leg_uuid if ws_headers_present else None,
                 )
             except Exception:
                 await websocket.close(code=4401)
@@ -846,7 +896,7 @@ class VoiceService:
                 await websocket.close(code=4404)
                 return
 
-            await websocket.accept()
+            await websocket.accept(subprotocol=subprotocol)
             if leg_role == "external":
                 session.external_ws = websocket
                 if session.mode in ("autonomous", "staff_assist") and session.caller_consented:
@@ -855,12 +905,15 @@ class VoiceService:
                 session.staff_ws = websocket
                 await self._cutover_to_staff(session)
 
+            ws_meta_verified = ws_headers_present or not settings.vonage_webhook_signature_secret
             try:
                 while True:
                     msg = await websocket.receive()
                     if msg["type"] == "websocket.disconnect":
                         break
                     if "bytes" in msg and msg["bytes"]:
+                        if not ws_meta_verified:
+                            continue
                         frame = msg["bytes"]
                         if len(frame) > MAX_AUDIO_FRAME_BYTES:
                             continue
@@ -880,7 +933,23 @@ class VoiceService:
                             meta = json.loads(msg["text"])
                         except json.JSONDecodeError:
                             meta = {}
-                        if meta.get("event") == "transcript" and meta.get("text"):
+                        if meta.get("event") == "websocket:connected" or (
+                            not ws_meta_verified and ("content-type" in meta or "Authorization" in meta or "authorization" in meta)
+                        ):
+                            frame_auth = meta.get("Authorization") or meta.get("authorization")
+                            frame_leg = meta.get("x-arbio-leg-uuid")
+                            try:
+                                if settings.vonage_webhook_signature_secret:
+                                    verify_vonage_signature(
+                                        frame_auth, b"", settings.vonage_webhook_signature_secret
+                                    )
+                                if frame_leg and token_leg_uuid and str(frame_leg) != token_leg_uuid:
+                                    raise Problem(401, "media_leg_mismatch", "Media leg mismatch.")
+                                ws_meta_verified = True
+                            except Exception:
+                                await websocket.close(code=4401)
+                                return
+                        elif meta.get("event") == "transcript" and meta.get("text"):
                             speaker = "caller" if leg_role == "external" else "staff"
                             await self.handle_transcript(
                                 session, speaker, str(meta["text"]), bool(meta.get("isFinal", True))

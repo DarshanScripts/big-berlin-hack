@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from contextlib import suppress
 from typing import AsyncIterator, Awaitable, Callable
 
 from app.store import settings
 
 VONAGE_PCM_CHUNK_BYTES = 640
+log = logging.getLogger(__name__)
 
 
 class GradiumSpeechAdapter:
@@ -39,7 +42,8 @@ class GradiumSpeechAdapter:
                 yield bytes(buf)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            log.warning("Gradium TTS stream error: %s", exc)
             return
 
     async def run_stt_stream(
@@ -52,6 +56,26 @@ class GradiumSpeechAdapter:
                 item = await audio_queue.get()
                 if item is None:
                     return
+        flush_task: asyncio.Task[None] | None = None
+        words: list[str] = []
+        flush_lock = asyncio.Lock()
+
+        async def flush_utterance() -> None:
+            async with flush_lock:
+                if not words:
+                    return
+                utterance = " ".join(words).strip()
+                words.clear()
+            if utterance:
+                await on_segment(utterance, True)
+
+        async def schedule_flush(delay: float) -> None:
+            try:
+                await asyncio.sleep(delay)
+                await flush_utterance()
+            except asyncio.CancelledError:
+                return
+
         try:
             import gradium
 
@@ -65,17 +89,32 @@ class GradiumSpeechAdapter:
                     yield chunk
 
             setup: dict[str, object] = {
+                "model_name": "default",
                 "input_format": "pcm_16000",
                 "json_config": {"language": settings.gradium_language or "en"},
             }
             stream = await client.stt_stream(setup, _audio_gen())
             async for event in stream.iter_text():
-                text = str(event.text if hasattr(event, "text") else event).strip()
-                if not text:
+                piece = str(event.text if hasattr(event, "text") else event).strip()
+                if not piece:
                     continue
-                is_final = bool(getattr(event, "is_final", True))
-                await on_segment(text, is_final)
+                async with flush_lock:
+                    words.append(piece)
+                    interim = " ".join(words)
+                await on_segment(interim, False)
+                if flush_task and not flush_task.done():
+                    flush_task.cancel()
+                delay = 0.65 if piece.endswith((".", "?", "!")) and len(words) >= 3 else 1.25
+                flush_task = asyncio.create_task(schedule_flush(delay))
+            if flush_task and not flush_task.done():
+                flush_task.cancel()
+            await flush_utterance()
         except asyncio.CancelledError:
+            if flush_task and not flush_task.done():
+                flush_task.cancel()
             raise
-        except Exception:
+        except Exception as exc:
+            log.warning("Gradium STT stream error: %s", exc)
+            with suppress(Exception):
+                await flush_utterance()
             return
