@@ -151,9 +151,9 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
         }
     }
 
-    Start-Process -FilePath $Browser.Path -ArgumentList @("--new-window", $StaffUrl) | Out-Null
+    Start-Process -FilePath $Browser.Path -ArgumentList @("--start-maximized", "--new-window", $StaffUrl) -WindowStyle Maximized | Out-Null
     Start-Sleep -Milliseconds 350
-    Start-Process -FilePath $Browser.Path -ArgumentList @($Browser.Incognito, "--new-window", $GuestUrl) | Out-Null
+    Start-Process -FilePath $Browser.Path -ArgumentList @($Browser.Incognito, "--start-maximized", "--new-window", $GuestUrl) -WindowStyle Maximized | Out-Null
     Write-Output "Auto-signed in & opened Staff (/ops) in $($Browser.Name) and Guest (/) in $($Browser.Name) Incognito."
 }
 
