@@ -125,8 +125,13 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
     $Browsers = Get-InstalledBrowsers
     if (-not $Browsers -or $Browsers.Count -eq 0) { return }
 
-    $StaffBrowser = $Browsers[0]
-    $GuestBrowser = if ($Browsers.Count -ge 2) { $Browsers[1] } else { $Browsers[0] }
+    $Preferred = if ($env:ARBIO_BROWSER) { $env:ARBIO_BROWSER.Trim().ToLower() } else { "" }
+    $Browser = if ($Preferred) {
+        $Match = $Browsers | Where-Object { $_.Name.ToLower() -eq $Preferred } | Select-Object -First 1
+        if ($Match) { $Match } else { $Browsers[0] }
+    } else {
+        $Browsers[0]
+    }
 
     $StaffUrl = "$WebUrl/ops"
     $GuestUrl = "$WebUrl/"
@@ -146,10 +151,10 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
         }
     }
 
-    Start-Process -FilePath $StaffBrowser.Path -ArgumentList @("--new-window", $StaffUrl) | Out-Null
-    Start-Sleep -Milliseconds 300
-    Start-Process -FilePath $GuestBrowser.Path -ArgumentList @($GuestBrowser.Incognito, "--new-window", $GuestUrl) | Out-Null
-    Write-Output "Auto-signed in & opened Staff (/ops) in $($StaffBrowser.Name) and Guest (/) in $($GuestBrowser.Name) Incognito."
+    Start-Process -FilePath $Browser.Path -ArgumentList @("--new-window", $StaffUrl) | Out-Null
+    Start-Sleep -Milliseconds 350
+    Start-Process -FilePath $Browser.Path -ArgumentList @($Browser.Incognito, "--new-window", $GuestUrl) | Out-Null
+    Write-Output "Auto-signed in & opened Staff (/ops) in $($Browser.Name) and Guest (/) in $($Browser.Name) Incognito."
 }
 
 if ($Operation -eq "stop") {
