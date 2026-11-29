@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { opsApi } from './api'
-import type { CallOffer, OpsCase, Suggestion, TranscriptSegment } from './contracts'
+import type { CallOffer, OpsCase, ProposedActionType, Suggestion, TranscriptSegment } from './contracts'
 import { CaseFacts, Conversation, PageTitle } from './shared'
 import { errorText, formatTime, usePoll } from './hooks'
 import { CallControls } from './staff-call'
 import { StaffActions } from './staff-actions'
+import { AiActionProposals } from './staff-proposals'
 import { useStaffCase } from './staff-live'
+import type { LiveSection } from './staff-live'
 import { OpsBoard } from './ops-board'
 import { OpsSituation } from './ops-situation'
 import { CaseTimeline } from './case-timeline'
@@ -123,36 +125,68 @@ function Sources({ ids, evidence }: { ids: string[]; evidence: OpsCase['evidence
 	})}</ul>
 }
 
-function CaseRecords({ item }: { item: OpsCase }) {
+function UpdatedTag({ active }: { active?: boolean }) {
+	if (!active) return null
+	return <span className="updated-pill"><span className="live-dot" />Updated</span>
+}
+
+function CaseRecords({
+	item,
+	isHighlighted,
+	freshIds,
+}: {
+	item: OpsCase
+	isHighlighted: (section: LiveSection) => boolean
+	freshIds: { work: string[]; evidence: string[]; communications: string[] }
+}) {
 	return <div className="compact-records-grid">
 		<section className="card">
-			<h2>Attempted fixes</h2>
+			<div className="card-head">
+				<h2>Attempted fixes</h2>
+			</div>
 			{item.attempts.length === 0 && <p className="muted">No fixes recorded.</p>}
 			<ul className="records">{item.attempts.map(attempt => <li key={attempt.eventId}>
 				<p>{attempt.summary}</p><time className="muted" dateTime={attempt.occurredAt}>{formatTime(attempt.occurredAt)}</time>
 				<Sources ids={attempt.evidenceIds} evidence={item.evidence} />
 			</li>)}</ul>
 		</section>
-		<section className="card" id="work-items">
-			<h2>Work items</h2>
+		<section className={'card' + (isHighlighted('work') ? ' live-updated' : '')} id="work-items">
+			<div className="card-head">
+				<h2>Work items</h2>
+				<UpdatedTag active={isHighlighted('work')} />
+			</div>
 			{item.workItems.length === 0 && <p className="muted">No work assigned.</p>}
-			<ul className="records">{item.workItems.map(work => <li key={work.workId}>
+			<ul className="records">{item.workItems.map(work => <li key={work.workId} className={freshIds.work.includes(work.workId) ? 'item-fresh' : ''}>
 				<div className="case-link"><strong>{work.kind}</strong><span className={'badge ' + work.status}>{work.status}</span></div>
 				{work.detail && <p>{work.detail}</p>}
 				<p>{work.ownerTeam} · {work.blocking ? 'Blocks closure' : 'Follow-up work'}</p><p className="muted">Due {formatTime(work.dueAt)}</p>
 			</li>)}</ul>
 		</section>
-		<section className="card">
-			<h2>Evidence</h2>
+		<section className={'card' + (isHighlighted('evidence') ? ' live-updated' : '')} id="case-evidence">
+			<div className="card-head">
+				<h2>Evidence</h2>
+				<UpdatedTag active={isHighlighted('evidence')} />
+			</div>
 			{item.evidence.length === 0 && <p className="muted">No evidence recorded.</p>}
-			<ul className="records">{item.evidence.map(source => <li key={source.evidenceId} id={'source-' + encodeURIComponent(source.evidenceId)} tabIndex={-1}>
+			<ul className="records">{item.evidence.map(source => <li
+				key={source.evidenceId}
+				id={'source-' + encodeURIComponent(source.evidenceId)}
+				tabIndex={-1}
+				className={freshIds.evidence.includes(source.evidenceId) ? 'item-fresh' : ''}
+			>
 				<strong>{source.sourceRecordId}</strong><p>{source.excerpt}</p><p className="muted">{source.sourceType} · {formatTime(source.effectiveAt)}</p>
 			</li>)}</ul>
 		</section>
-		<section className="card">
-			<h2>Communications</h2>
+		<section className={'card' + (isHighlighted('communications') ? ' live-updated' : '')} id="case-communications">
+			<div className="card-head">
+				<h2>Communications</h2>
+				<UpdatedTag active={isHighlighted('communications')} />
+			</div>
 			{item.communications.length === 0 && <p className="muted">No communications recorded.</p>}
-			<ul className="records">{item.communications.map(comms => <li key={comms.communicationId}>
+			<ul className="records">{item.communications.map(comms => <li
+				key={comms.communicationId}
+				className={freshIds.communications.includes(comms.communicationId) ? 'item-fresh' : ''}
+			>
 				<div className="case-link"><strong>{comms.purpose}</strong><span className="badge">{comms.status}</span></div>
 				<p className="muted">{comms.channel} · {formatTime(comms.updatedAt)}</p>
 			</li>)}</ul>
@@ -160,20 +194,50 @@ function CaseRecords({ item }: { item: OpsCase }) {
 	</div>
 }
 
-function LiveNotes({ segments, suggestion, evidence }: { segments: TranscriptSegment[]; suggestion?: Suggestion; evidence: OpsCase['evidence'] }) {
+function LiveNotes({
+	segments,
+	suggestion,
+	evidence,
+	transcriptUpdated,
+	suggestionUpdated,
+	freshSegmentIds,
+}: {
+	segments: TranscriptSegment[]
+	suggestion?: Suggestion
+	evidence: OpsCase['evidence']
+	transcriptUpdated?: boolean
+	suggestionUpdated?: boolean
+	freshSegmentIds: string[]
+}) {
+	const transcriptListRef = useRef<HTMLOListElement>(null)
+	const lastSegmentText = segments.at(-1)?.text ?? ''
+	useEffect(() => {
+		const el = transcriptListRef.current
+		if (el) el.scrollTop = el.scrollHeight
+	}, [segments.length, lastSegmentText])
+
 	return <>
-		<section className="card compact-card">
-			<h2>Call transcript</h2>
+		<section className={'card compact-card' + (transcriptUpdated ? ' live-updated' : '')} id="call-transcript">
+			<div className="card-head">
+				<h2>Call transcript</h2>
+				<UpdatedTag active={transcriptUpdated} />
+			</div>
 			{segments.length === 0 && <p className="muted">No captions yet.</p>}
-			<ol aria-label="Call transcript" className="records">
-				{segments.map(segment => <li key={segment.sequence} className={segment.isFinal ? '' : 'muted'}>
+			<ol aria-label="Call transcript" className="records transcript-scroll" ref={transcriptListRef}>
+				{segments.map(segment => <li
+					key={segment.sequence}
+					className={(segment.isFinal ? '' : 'muted') + (freshSegmentIds.includes(segment.segmentId) ? ' item-fresh' : '')}
+				>
 					<strong className="speaker">{segment.speaker}</strong>{!segment.isFinal && <span> · Interim</span>}
 					<p>{segment.text}</p>
 				</li>)}
 			</ol>
 		</section>
-		<section className="card compact-card">
-			<h2>Private suggestion</h2>
+		<section className={'card compact-card' + (suggestionUpdated ? ' live-updated' : '')} id="private-suggestion">
+			<div className="card-head">
+				<h2>Private suggestion</h2>
+				<UpdatedTag active={suggestionUpdated} />
+			</div>
 			{suggestion ? <div className="stack" aria-live="polite">
 				<p>{suggestion.summary}</p>
 				<p><strong>Suggested reply</strong><br />{suggestion.suggestedReply}</p>
@@ -256,8 +320,37 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 		title: 'Assist suggestion', detail: live.latestSuggestion.summary,
 	})
 	const callSegments = live.segments.filter(segment => segment.callId === call?.callId && (segment.isFinal || call?.mode === 'staff_assist'))
+	const finalTranscriptCount = callSegments.filter(segment => segment.isFinal).length
 	const activeSuggestion = live.latestSuggestion?.callId === call?.callId ? live.latestSuggestion : undefined
 	const voiceActive = Boolean(call && call.mode !== 'ended')
+	const highlights = live.highlights
+	const markSection = highlights.markSection
+
+	const handleProposalExecuted = useCallback((actionType: ProposedActionType, title: string) => {
+		const target: Record<ProposedActionType, LiveSection> = {
+			create_work: 'work',
+			update_work: 'work',
+			send_update: 'messages',
+			contact_party: 'communications',
+			record_observation: 'evidence',
+			schedule_followup: 'followup',
+		}
+		markSection(target[actionType], `Approved: ${title}`)
+	}, [markSection])
+
+	const handleProposalsUpdated = useCallback((count: number) => {
+		markSection('proposals', `${count} action option${count === 1 ? '' : 's'} ready for review`)
+	}, [markSection])
+
+	const callPhaseText = waiting
+		? 'Call waiting · Accept to join guest'
+		: call?.mode === 'staff_assist'
+			? 'Live call · Transcribing caller & staff'
+			: call?.mode === 'staff_only'
+				? 'Live call · Staff only'
+				: call?.mode === 'ended'
+					? 'Call ended · Review AI suggested actions'
+					: undefined
 
 	async function handleQuickAction(payload: { kind: 'ticket' | 'email'; title: string; detail: string; etaHours: number; scope: 'unit' | 'building' }) {
 		if (!item) return
@@ -290,10 +383,41 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			</div>
 			{item && <CaseFacts item={item} />}
 		</div>
-		{item && <nav className="quick-tabs" aria-label="Case workspace sections">
-			<a className="text-link" href="#guest-conversation">Guest conversation</a>
-			<a className="text-link" href="#timeline-title">Case timeline</a>
-			<a className="text-link" href="#work-items">Work items</a>
+		{item && (callPhaseText || highlights.latestActivity) && <div className={'live-activity-bar' + (highlights.latestActivity ? ' has-update' : '')} aria-live="polite">
+			<div className="live-activity-left">
+				<span className="live-dot" aria-hidden="true" />
+				{callPhaseText && <strong className="live-phase-tag">{callPhaseText}</strong>}
+				{highlights.latestActivity && <span className="live-activity-text">
+					Updated: <strong>{highlights.latestActivity.label}</strong> — {highlights.latestActivity.detail}
+				</span>}
+			</div>
+			{highlights.latestActivity && <a className="live-jump-link" href={'#' + highlights.latestActivity.sectionId}>
+				Jump to update →
+			</a>}
+		</div>}
+		{item && <nav className="quick-tabs workspace-tabs" aria-label="Case workspace sections">
+			<a className={'tab-pill' + (highlights.isHighlighted('proposals') ? ' tab-updated' : '')} href="#ai-actions">
+				{highlights.isHighlighted('proposals') && <span className="live-dot" />}AI Actions
+			</a>
+			{(call?.mode === 'staff_assist' || callSegments.length > 0) && <a
+				className={'tab-pill' + (highlights.isHighlighted('transcript') ? ' tab-updated' : '')}
+				href="#call-transcript"
+			>
+				{highlights.isHighlighted('transcript') && <span className="live-dot" />}Call transcript
+			</a>}
+			<a className={'tab-pill' + (highlights.isHighlighted('messages') ? ' tab-updated' : '')} href="#guest-conversation">
+				{highlights.isHighlighted('messages') && <span className="live-dot" />}Guest conversation
+			</a>
+			<a className="tab-pill" href="#timeline-title">Case timeline</a>
+			<a className={'tab-pill' + (highlights.isHighlighted('work') ? ' tab-updated' : '')} href="#work-items">
+				{highlights.isHighlighted('work') && <span className="live-dot" />}Work items
+			</a>
+			<a className={'tab-pill' + (highlights.isHighlighted('evidence') ? ' tab-updated' : '')} href="#case-evidence">
+				{highlights.isHighlighted('evidence') && <span className="live-dot" />}Evidence
+			</a>
+			<a className={'tab-pill' + (highlights.isHighlighted('communications') ? ' tab-updated' : '')} href="#case-communications">
+				{highlights.isHighlighted('communications') && <span className="live-dot" />}Communications
+			</a>
 		</nav>}
 		{live.error && <p role="alert">{live.error}</p>}
 		{item ? <CaseTimeline
@@ -303,13 +427,32 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			title={caseTitle}
 			onIntel={setCaseIntel}
 			onAskCopilot={q => setPromptSeed(q)}
-			primary={<section className="card compact-card" id="guest-conversation" aria-labelledby="guest-conversation-title">
-				<h2 id="guest-conversation-title">Guest conversation</h2>
-				{item.messages.length ? <Conversation messages={item.messages} /> : <p className="muted">No messages yet.</p>}
-			</section>}
+			primary={<>
+				<AiActionProposals
+					item={item}
+					callMode={call?.mode}
+					callState={call?.state}
+					finalTranscriptCount={finalTranscriptCount}
+					refresh={live.refresh}
+					highlighted={highlights.isHighlighted('proposals')}
+					onProposalsUpdated={handleProposalsUpdated}
+					onExecuted={handleProposalExecuted}
+				/>
+				<section
+					className={'card compact-card' + (highlights.isHighlighted('messages') ? ' live-updated' : '')}
+					id="guest-conversation"
+					aria-labelledby="guest-conversation-title"
+				>
+					<div className="card-head">
+						<h2 id="guest-conversation-title">Guest conversation</h2>
+						<UpdatedTag active={highlights.isHighlighted('messages')} />
+					</div>
+					{item.messages.length ? <Conversation messages={item.messages} /> : <p className="muted">No messages yet.</p>}
+				</section>
+			</>}
 			footer={<div className="case-dock">
 				<div className="case-dock-col">
-					<CaseRecords item={item} />
+					<CaseRecords item={item} isHighlighted={highlights.isHighlighted} freshIds={highlights.freshIds} />
 				</div>
 				<div className="case-dock-col">
 					<StaffActions item={item} lookupCallId={lookup} refresh={live.refresh} />
@@ -325,7 +468,11 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 				onPromptConsumed={() => setPromptSeed(undefined)}
 				onQuickAction={handleQuickAction}
 				topContent={<div className="voice-studio-stack">
-					<section className={'card compact-card call-card' + (voiceActive ? ' voice-active' : '')}>
+					<section
+						id="call-panel"
+						className={'card compact-card call-card' + (voiceActive ? ' voice-active' : '') + (highlights.isHighlighted('call') ? ' live-updated' : '')}
+					>
+						{highlights.isHighlighted('call') && <div className="card-head"><span className="muted">Voice call</span><UpdatedTag active /></div>}
 						{brief && <p className="studio-brief">{brief}</p>}
 						{!call && caseIntel?.nextAction && <div className="studio-action-block">
 							<span className="studio-action-label">Recommended next step</span>
@@ -335,9 +482,22 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 						{call ? <CallControls key={call.callId} call={call} onResult={live.syncCall} refresh={live.refreshCall} /> : <p className="muted">No active voice call.</p>}
 					</section>
 					{(call?.mode === 'staff_assist' || callSegments.length > 0 || activeSuggestion) &&
-						<LiveNotes segments={callSegments} suggestion={activeSuggestion} evidence={item.evidence} />}
-					<section className="card compact-card timeline-followup">
-						<h2>Follow-up & verification</h2>
+						<LiveNotes
+							segments={callSegments}
+							suggestion={activeSuggestion}
+							evidence={item.evidence}
+							transcriptUpdated={highlights.isHighlighted('transcript')}
+							suggestionUpdated={highlights.isHighlighted('suggestion')}
+							freshSegmentIds={highlights.freshIds.segments}
+						/>}
+					<section
+						id="case-followup"
+						className={'card compact-card timeline-followup' + (highlights.isHighlighted('followup') ? ' live-updated' : '')}
+					>
+						<div className="card-head">
+							<h2>Follow-up & verification</h2>
+							<UpdatedTag active={highlights.isHighlighted('followup')} />
+						</div>
 						<dl className="followup-dl">
 							<div><dt>Next reminder</dt><dd>{item.nextUpdateAt ? formatTime(item.nextUpdateAt) : '—'}</dd></div>
 							<div><dt>Verification</dt><dd>{item.status === 'closed' ? 'Case closed' : blockers.length

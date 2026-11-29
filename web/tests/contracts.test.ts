@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createFixtureApi } from '../fixtures/api.ts'
-import { guestCase, opsCase, staffEvent, turnReceipt } from '../src/contracts.ts'
+import { caseProposalsResponse, guestCase, opsCase, staffEvent, turnReceipt } from '../src/contracts.ts'
 import { mergeSegment } from '../src/transcript.ts'
 import type { StaffEvent } from '../src/contracts.ts'
 
@@ -68,4 +68,24 @@ test('S01 resumes private final captions and keeps work waiting after takeover',
 	assert.equal(waiting.status, 'open')
 	assert.equal(waiting.workItems[0].status, 'waiting')
 	assert.equal(send('GET', '/api/guest/cases/case-s01').status, 404)
+})
+
+test('S01 AI action proposals parse cleanly and execute against case actions', () => {
+	const fixture = createFixtureApi()
+	const send = (method: string, path: string, body?: object) => fixture.handle(method, new URL(path, 'http://fixture.local'), body)
+	const path = '/api/ops/cases/case-s01'
+	const res = send('POST', path + '/proposals', { forceRefresh: false })
+	assert.equal(res.status, 200)
+	const parsed = caseProposalsResponse.parse(res.json)
+	assert.ok(parsed.proposals.length >= 3)
+	for (const [index, proposal] of parsed.proposals.entries()) {
+		const current = opsCase.parse(send('GET', path).json)
+		const exec = send('POST', path + '/actions', {
+			requestId: 'prop-test-' + index,
+			expectedVersion: current.version,
+			type: proposal.actionType,
+			data: proposal.data,
+		})
+		assert.equal(exec.status, 202)
+	}
 })

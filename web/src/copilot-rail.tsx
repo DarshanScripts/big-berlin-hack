@@ -63,8 +63,8 @@ export function CopilotRail({
 
 	useEffect(() => {
 		const el = feedRef.current
-		if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-	}, [messages.length, busy, topContent])
+		if (el && (messages.length > 0 || busy)) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+	}, [messages.length, busy])
 
 	const inputText = draft || promptSeed || ''
 

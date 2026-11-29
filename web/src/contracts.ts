@@ -103,3 +103,38 @@ export type StaffAction =
 	| { type: 'request_lookup'; data: { callId: string; question: string } }
 	| { type: 'create_work'; data: { kind: string; detail?: string; scope: 'reservation' | 'unit' | 'building'; ownerTeam: string; dueAt: string; blocking: boolean; sharedIncidentId?: string } }
 	| { type: 'schedule_followup'; data: { dueAt: string; purpose: string } }
+
+export const proposedActionType = z.enum([
+	'create_work',
+	'update_work',
+	'send_update',
+	'contact_party',
+	'record_observation',
+	'schedule_followup',
+])
+export const verifiedContactSummary = z.object({
+	contactId: z.string(),
+	channels: z.array(z.enum(['email', 'phone'])),
+})
+export const proposedStaffAction = z.object({
+	proposalId: z.string(),
+	title: z.string(),
+	rationale: z.string(),
+	priority: z.enum(['high', 'medium', 'low']),
+	actionType: proposedActionType,
+	data: z.record(z.string(), z.unknown()),
+	evidenceIds: z.array(z.string()).default([]),
+})
+export const caseProposalsResponse = z.object({
+	caseId: z.string(),
+	source: z.enum(['llm', 'derived']),
+	summary: z.string(),
+	transcriptCount: z.number().int(),
+	generatedAt: stamp,
+	verifiedContacts: z.array(verifiedContactSummary).default([]),
+	proposals: z.array(proposedStaffAction),
+})
+export type ProposedActionType = z.infer<typeof proposedActionType>
+export type VerifiedContactSummary = z.infer<typeof verifiedContactSummary>
+export type ProposedStaffAction = z.infer<typeof proposedStaffAction>
+export type CaseProposalsResponse = z.infer<typeof caseProposalsResponse>

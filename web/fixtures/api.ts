@@ -162,9 +162,114 @@ export function createFixtureApi() {
 				emit(item.caseId, { type: 'case.updated', data: {} })
 				return accepted(202, { eventId: id(), caseId: item.caseId })
 			}
+			if (method === 'POST' && area === 'ops' && operation === 'proposals') return buildProposals(item)
 			if (method === 'POST' && area === 'ops' && operation === 'actions') return staffAction(item, data)
 			return failure(404, 'Fixture route not found.')
 		}
+	}
+
+	function buildProposals(item: OpsCase): FixtureResponse {
+		const finalTranscriptCount = events.filter(e => e.caseId === item.caseId && e.type === 'transcript.segment' && e.data.isFinal).length
+		const openWork = item.workItems.find(w => w.status !== 'done')
+		const evidenceIds = item.evidence.slice(0, 1).map(e => e.evidenceId)
+		const twoHours = new Date(Date.now() + 2 * 3600_000).toISOString()
+		const oneHour = new Date(Date.now() + 60 * 60_000).toISOString()
+		const proposals = item.caseId === 'case-s01' ? [
+			...(openWork ? [{
+				proposalId: 'prop-s01-wait',
+				title: 'Keep Heating repair waiting for part ETA',
+				rationale: 'The F.28 boiler fault returned after the prior reset; keep the blocking repair open until part arrival is confirmed.',
+				priority: 'high' as const,
+				actionType: 'update_work' as const,
+				data: {
+					workId: openWork.workId,
+					status: 'waiting',
+					ownerTeam: openWork.ownerTeam,
+					dueAt: twoHours,
+					evidenceIds,
+				},
+				evidenceIds,
+			}] : []),
+			{
+				proposalId: 'prop-s01-reloc',
+				title: 'Escalate relocation check to Central Ops',
+				rationale: 'Prepare a Central Ops relocation check in case the replacement heating part cannot arrive today.',
+				priority: 'high' as const,
+				actionType: 'create_work' as const,
+				data: {
+					kind: 'Relocation check',
+					detail: 'Guest requested alternative options if boiler F.28 repair takes overnight.',
+					scope: 'reservation',
+					ownerTeam: 'Central Ops',
+					dueAt: twoHours,
+					blocking: false,
+				},
+				evidenceIds,
+			},
+			{
+				proposalId: 'prop-s01-update',
+				title: 'Send guest recap in portal',
+				rationale: 'Confirm in writing that Berlin Property Management is verifying the part and next technician arrival window.',
+				priority: 'medium' as const,
+				actionType: 'send_update' as const,
+				data: {
+					channel: 'web',
+					text: 'Thank you for speaking with us. Berlin Property Management is confirming the boiler replacement part ETA and we will update you within 2 hours.',
+				},
+				evidenceIds,
+			},
+			{
+				proposalId: 'prop-s01-followup',
+				title: 'Schedule 60-minute follow-up check',
+				rationale: 'Automatic check-in reminder if no contractor ETA arrives first.',
+				priority: 'low' as const,
+				actionType: 'schedule_followup' as const,
+				data: {
+					dueAt: oneHour,
+					purpose: 'Confirm heating contractor ETA and guest comfort',
+				},
+				evidenceIds,
+			},
+		] : [
+			{
+				proposalId: 'prop-s09-update',
+				title: 'Send connectivity update to guest',
+				rationale: 'Share the confirmed troubleshooting status and next check-in window.',
+				priority: 'medium' as const,
+				actionType: 'send_update' as const,
+				data: {
+					channel: 'web',
+					text: 'We checked your apartment router records and are monitoring the line—please reply here if it drops again.',
+				},
+				evidenceIds,
+			},
+			{
+				proposalId: 'prop-s09-followup',
+				title: 'Schedule 60-minute stability check',
+				rationale: 'Confirm Wi-Fi stability before closing the case.',
+				priority: 'low' as const,
+				actionType: 'schedule_followup' as const,
+				data: {
+					dueAt: oneHour,
+					purpose: 'Confirm internet stability with guest',
+				},
+				evidenceIds,
+			},
+		]
+		return accepted(200, {
+			caseId: item.caseId,
+			source: 'derived',
+			summary: finalTranscriptCount > 0
+				? `Analyzed ${finalTranscriptCount} call transcript turn(s). Approve, edit, or dismiss suggested actions below.`
+				: 'Suggested next steps prepared from the call brief and case records. Nothing runs until you approve.',
+			transcriptCount: finalTranscriptCount,
+			generatedAt: now(),
+			verifiedContacts: [
+				{ contactId: 'contractor-heating', channels: ['email', 'phone'] },
+				{ contactId: 'guest', channels: ['phone'] },
+			],
+			proposals,
+		})
 	}
 
 	function staffAction(item: OpsCase, data: object) {
@@ -178,21 +283,29 @@ export function createFixtureApi() {
 			case 'create_work': {
 				if (!('kind' in payload && typeof payload.kind === 'string' &&
 					'dueAt' in payload && typeof payload.dueAt === 'string' &&
-					'scope' in payload && (payload.scope === 'unit' || payload.scope === 'building'))) {
+					'scope' in payload && (payload.scope === 'unit' || payload.scope === 'building' || payload.scope === 'reservation'))) {
 					return failure(422, 'Supply a title, scope and due time.')
 				}
 				const workId = id()
 				const scopeId = item.workItems[0]?.scopeId ?? item.caseId
 				const detail = 'detail' in payload && typeof payload.detail === 'string' ? payload.detail : undefined
+				const ownerTeam = 'ownerTeam' in payload && typeof payload.ownerTeam === 'string' ? payload.ownerTeam : item.ownerTeam
+				const blocking = 'blocking' in payload && typeof payload.blocking === 'boolean' ? payload.blocking : true
 				item.workItems.push({
 					workId, incidentId: item.caseId, scope: payload.scope, scopeId,
-					kind: payload.kind, detail, ownerTeam: item.ownerTeam, status: 'open', dueAt: payload.dueAt, blocking: true,
+					kind: payload.kind, detail, ownerTeam, status: 'open', dueAt: payload.dueAt, blocking,
 				})
 				item.evidence.push({
 					evidenceId: id(), sourceType: 'work_ticket', sourceRecordId: workId, scope: payload.scope, scopeId,
 					effectiveAt: now(), excerpt: [payload.kind, detail].filter(Boolean).join(' · '), visibility: 'staff',
 				})
 				item.nextUpdateAt = payload.dueAt
+				break
+			}
+			case 'schedule_followup': {
+				if ('dueAt' in payload && typeof payload.dueAt === 'string') {
+					item.nextUpdateAt = payload.dueAt
+				}
 				break
 			}
 			case 'record_observation':

@@ -296,3 +296,41 @@ class SuggestionEvent(EventBase):
 StaffEvent = Annotated[
     CaseUpdated | CallEvent | TranscriptEvent | SuggestionEvent, Field(discriminator="type")
 ]
+
+ProposedActionType = Literal[
+    "create_work",
+    "update_work",
+    "send_update",
+    "contact_party",
+    "record_observation",
+    "schedule_followup",
+]
+
+
+class ProposalRequest(Payload):
+    forceRefresh: bool = False
+
+
+class VerifiedContactSummary(Payload):
+    contactId: str
+    channels: list[Literal["email", "phone"]]
+
+
+class ProposedStaffAction(Payload):
+    proposalId: Key
+    title: Key
+    rationale: Text
+    priority: Literal["high", "medium", "low"]
+    actionType: ProposedActionType
+    data: dict
+    evidenceIds: list[str] = []
+
+
+class CaseProposalsResponse(Payload):
+    caseId: str
+    source: Literal["llm", "derived"]
+    summary: str
+    transcriptCount: int
+    generatedAt: AwareDatetime
+    verifiedContacts: list[VerifiedContactSummary] = []
+    proposals: list[ProposedStaffAction]

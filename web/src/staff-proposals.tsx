@@ -1,0 +1,438 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, opsApi } from './api'
+import type { CaseProposalsResponse, OpsCase, ProposedActionType, ProposedStaffAction, StaffAction } from './contracts'
+import { errorText } from './hooks'
+
+const actionBadgeLabel: Record<ProposedActionType, string> = {
+	create_work: 'New ticket',
+	update_work: 'Update work',
+	send_update: 'Guest update',
+	contact_party: 'Contact party',
+	record_observation: 'Log finding',
+	schedule_followup: 'Follow-up',
+}
+
+const str = (record: Record<string, unknown>, key: string, fallback = '') =>
+	typeof record[key] === 'string' ? record[key] : fallback
+
+const bool = (record: Record<string, unknown>, key: string, fallback = false) =>
+	typeof record[key] === 'boolean' ? record[key] : fallback
+
+function hoursFromNow(iso: string, fallback: number) {
+	const parsed = Date.parse(iso)
+	if (!Number.isFinite(parsed)) return fallback
+	return Math.max(1, Math.min(168, Math.round((parsed - Date.now()) / 3600_000)))
+}
+
+function minutesFromNow(iso: string, fallback: number) {
+	const parsed = Date.parse(iso)
+	if (!Number.isFinite(parsed)) return fallback
+	return Math.max(1, Math.min(1440, Math.round((parsed - Date.now()) / 60_000)))
+}
+
+function buildActionPayload(proposal: ProposedStaffAction, draft: Record<string, unknown>): StaffAction | undefined {
+	switch (proposal.actionType) {
+		case 'create_work': {
+			const kind = str(draft, 'kind').trim()
+			const ownerTeam = str(draft, 'ownerTeam').trim()
+			const rawScope = str(draft, 'scope', 'unit')
+			const scope = rawScope === 'building' ? 'building' : rawScope === 'reservation' ? 'reservation' : 'unit'
+			const detail = str(draft, 'detail').trim()
+			const dueAt = str(draft, 'dueAt') || new Date(Date.now() + 2 * 3600_000).toISOString()
+			if (!kind || !ownerTeam) return undefined
+			return {
+				type: 'create_work',
+				data: { kind, ...(detail ? { detail } : {}), scope, ownerTeam, dueAt, blocking: bool(draft, 'blocking', true) },
+			}
+		}
+		case 'update_work': {
+			const workId = str(draft, 'workId').trim()
+			const rawStatus = str(draft, 'status', 'waiting')
+			const status = rawStatus === 'done' ? 'done' : rawStatus === 'open' ? 'open' : 'waiting'
+			const ownerTeam = str(draft, 'ownerTeam').trim()
+			const dueAt = str(draft, 'dueAt') || new Date(Date.now() + 2 * 3600_000).toISOString()
+			const evidenceIds = Array.isArray(draft.evidenceIds) ? draft.evidenceIds.map(String) : []
+			if (!workId || !ownerTeam) return undefined
+			return { type: 'update_work', data: { workId, status, ownerTeam, dueAt, evidenceIds } }
+		}
+		case 'send_update': {
+			const text = str(draft, 'text').trim()
+			const channel = str(draft, 'channel') === 'email' ? 'email' : 'web'
+			if (!text) return undefined
+			return { type: 'send_update', data: { channel, text } }
+		}
+		case 'contact_party': {
+			const contactId = str(draft, 'contactId').trim()
+			const channel = str(draft, 'channel') === 'phone' ? 'phone' : 'email'
+			const purpose = str(draft, 'purpose').trim()
+			const message = str(draft, 'message').trim()
+			if (!contactId || !purpose || !message) return undefined
+			return { type: 'contact_party', data: { contactId, channel, purpose, message } }
+		}
+		case 'record_observation': {
+			const kind = str(draft, 'kind').trim()
+			const sourceRef = str(draft, 'sourceRef', 'call-transcript').trim()
+			const summary = str(draft, 'summary').trim()
+			if (!kind || !sourceRef || !summary) return undefined
+			return { type: 'record_observation', data: { kind, sourceRef, summary } }
+		}
+		case 'schedule_followup': {
+			const purpose = str(draft, 'purpose').trim()
+			const dueAt = str(draft, 'dueAt') || new Date(Date.now() + 60 * 60_000).toISOString()
+			if (!purpose) return undefined
+			return { type: 'schedule_followup', data: { dueAt, purpose } }
+		}
+	}
+}
+
+function previewSummary(proposal: ProposedStaffAction, data: Record<string, unknown>) {
+	switch (proposal.actionType) {
+		case 'create_work':
+			return [
+				str(data, 'kind'),
+				str(data, 'ownerTeam'),
+				'Scope: ' + str(data, 'scope', 'unit'),
+				str(data, 'detail'),
+			].filter(Boolean).join(' · ')
+		case 'update_work':
+			return [
+				'Set status: ' + str(data, 'status', 'waiting').toUpperCase(),
+				str(data, 'ownerTeam'),
+			].filter(Boolean).join(' · ')
+		case 'send_update':
+			return (str(data, 'channel') === 'email' ? 'Email: ' : 'Guest portal: ') + str(data, 'text')
+		case 'contact_party':
+			return `${str(data, 'contactId')} via ${str(data, 'channel')} · ${str(data, 'purpose')} — ${str(data, 'message')}`
+		case 'record_observation':
+			return `${str(data, 'kind')} (${str(data, 'sourceRef')}): ${str(data, 'summary')}`
+		case 'schedule_followup':
+			return `In ~${minutesFromNow(str(data, 'dueAt'), 60)} min · ${str(data, 'purpose')}`
+	}
+}
+
+export function AiActionProposals({
+	item,
+	callMode,
+	callState,
+	finalTranscriptCount,
+	refresh,
+	highlighted,
+	onProposalsUpdated,
+	onExecuted,
+}: {
+	item: OpsCase
+	callMode?: string
+	callState?: string | null
+	finalTranscriptCount: number
+	refresh: () => Promise<OpsCase>
+	highlighted?: boolean
+	onProposalsUpdated?: (count: number) => void
+	onExecuted?: (actionType: ProposedActionType, title: string) => void
+}) {
+	const [response, setResponse] = useState<CaseProposalsResponse>()
+	const [loading, setLoading] = useState(false)
+	const [loadError, setLoadError] = useState('')
+	const [editingId, setEditingId] = useState<string | null>(null)
+	const [drafts, setDrafts] = useState<Record<string, Record<string, unknown>>>({})
+	const [busyId, setBusyId] = useState<string | null>(null)
+	const [approvedIds, setApprovedIds] = useState<Record<string, string>>({})
+	const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({})
+	const [cardErrors, setCardErrors] = useState<Record<string, string>>({})
+	const lastGeneratedRef = useRef<string>('')
+	const hasLoadedOnce = useRef(false)
+	const onUpdatedRef = useRef(onProposalsUpdated)
+	useEffect(() => { onUpdatedRef.current = onProposalsUpdated }, [onProposalsUpdated])
+
+	const fetchProposals = useCallback(async (forceRefresh = false) => {
+		setLoading(true)
+		setLoadError('')
+		try {
+			const data = await opsApi.proposals(item.caseId, forceRefresh)
+			setResponse(data)
+			const sig = data.proposals.map(p => p.proposalId).join('|') + ':' + data.transcriptCount
+			if (hasLoadedOnce.current && sig !== lastGeneratedRef.current && data.proposals.length > 0) {
+				onUpdatedRef.current?.(data.proposals.length)
+			}
+			hasLoadedOnce.current = true
+			lastGeneratedRef.current = sig
+			if (forceRefresh) setDismissedIds({})
+		} catch (cause) {
+			setLoadError(errorText(cause))
+		} finally {
+			setLoading(false)
+		}
+	}, [item.caseId])
+
+	useEffect(() => {
+		const delay = hasLoadedOnce.current ? 750 : 0
+		const timer = setTimeout(() => { void fetchProposals(false) }, delay)
+		return () => clearTimeout(timer)
+	}, [fetchProposals, finalTranscriptCount, callMode, callState])
+
+	function currentDraft(proposal: ProposedStaffAction) {
+		return drafts[proposal.proposalId] ?? proposal.data
+	}
+
+	function patchDraft(proposal: ProposedStaffAction, patch: Record<string, unknown>) {
+		setDrafts(prev => ({
+			...prev,
+			[proposal.proposalId]: { ...(prev[proposal.proposalId] ?? proposal.data), ...patch },
+		}))
+	}
+
+	async function approve(proposal: ProposedStaffAction) {
+		if (busyId) return
+		const draft = currentDraft(proposal)
+		const action = buildActionPayload(proposal, draft)
+		if (!action) {
+			setCardErrors(prev => ({ ...prev, [proposal.proposalId]: 'Fill in the required fields before approving.' }))
+			return
+		}
+		setBusyId(proposal.proposalId)
+		setCardErrors(prev => {
+			const next = { ...prev }
+			delete next[proposal.proposalId]
+			return next
+		})
+		const runWithVersion = async (version: number, attempt: number) => opsApi.action(item.caseId, {
+			...action,
+			expectedVersion: version,
+			requestId: `prop-${proposal.proposalId}-${Date.now()}-${attempt}`,
+		})
+		try {
+			try {
+				await runWithVersion(item.version, 1)
+			} catch (cause) {
+				if (cause instanceof ApiError && cause.status === 409) {
+					const latest = await refresh()
+					await runWithVersion(latest.version, 2)
+				} else {
+					throw cause
+				}
+			}
+			await refresh()
+			setApprovedIds(prev => ({ ...prev, [proposal.proposalId]: 'Approved · Executed' }))
+			setEditingId(current => current === proposal.proposalId ? null : current)
+			onExecuted?.(proposal.actionType, proposal.title)
+		} catch (cause) {
+			setCardErrors(prev => ({ ...prev, [proposal.proposalId]: errorText(cause) }))
+		} finally {
+			setBusyId(null)
+		}
+	}
+
+	const allProposals = response?.proposals ?? []
+	const visibleProposals = allProposals.filter(p => !dismissedIds[p.proposalId])
+	const dismissedCount = allProposals.length - visibleProposals.length
+	const contacts = response?.verifiedContacts ?? []
+
+	return <section
+		className={'card compact-card proposals-card' + (highlighted ? ' live-updated' : '')}
+		id="ai-actions"
+		aria-labelledby="ai-actions-title"
+	>
+		<div className="card-head">
+			<div className="card-head-left">
+				<h2 id="ai-actions-title">AI suggested actions</h2>
+				<span className="badge proposal-guard-badge">Requires staff approval</span>
+				{highlighted && <span className="updated-pill"><span className="live-dot" />Updated</span>}
+			</div>
+			<button
+				type="button"
+				className="secondary compact-btn"
+				disabled={loading}
+				onClick={() => void fetchProposals(true)}
+			>
+				{loading ? 'Analyzing…' : 'Refresh options'}
+			</button>
+		</div>
+
+		{response?.summary && <p className="proposals-summary">{response.summary}</p>}
+		{loadError && <p className="muted">Could not load AI action options: {loadError}</p>}
+		{!response && loading && <p className="muted" role="status">Analyzing call transcript and case records…</p>}
+
+		{visibleProposals.length > 0 ? <ul className="proposal-list">
+			{visibleProposals.map(proposal => {
+				const draft = currentDraft(proposal)
+				const isEditing = editingId === proposal.proposalId
+				const isApproved = Boolean(approvedIds[proposal.proposalId])
+				const isBusy = busyId === proposal.proposalId
+				const cardError = cardErrors[proposal.proposalId]
+				return <li
+					key={proposal.proposalId}
+					className={'proposal-item' + (isApproved ? ' proposal-done' : '')}
+				>
+					<div className="proposal-top">
+						<div className="proposal-badges">
+							<span className={'proposal-kind kind-' + proposal.actionType}>{actionBadgeLabel[proposal.actionType]}</span>
+							<span className={'proposal-prio prio-' + proposal.priority}>{proposal.priority}</span>
+						</div>
+						{isApproved && <span className="badge done">{approvedIds[proposal.proposalId]}</span>}
+					</div>
+					<h3>{proposal.title}</h3>
+					<p className="proposal-rationale">{proposal.rationale}</p>
+					{!isEditing && <p className="proposal-preview">{previewSummary(proposal, draft)}</p>}
+
+					{isEditing && !isApproved && <div className="proposal-editor">
+						{proposal.actionType === 'create_work' && <>
+							<label>Work title
+								<input value={str(draft, 'kind')} onChange={e => patchDraft(proposal, { kind: e.target.value })} />
+							</label>
+							<div className="proposal-edit-row">
+								<label>Scope
+									<select value={str(draft, 'scope', 'unit')} onChange={e => patchDraft(proposal, { scope: e.target.value })}>
+										<option value="unit">Unit</option>
+										<option value="building">Shared building</option>
+										<option value="reservation">Reservation</option>
+									</select>
+								</label>
+								<label>Owner team
+									<input value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
+								</label>
+								<label>Due in (hours)
+									<input
+										type="number"
+										min={1}
+										max={168}
+										value={hoursFromNow(str(draft, 'dueAt'), 3)}
+										onChange={e => patchDraft(proposal, { dueAt: new Date(Date.now() + Math.max(1, Number(e.target.value) || 1) * 3600_000).toISOString() })}
+									/>
+								</label>
+							</div>
+							<label>Details
+								<textarea rows={2} value={str(draft, 'detail')} onChange={e => patchDraft(proposal, { detail: e.target.value })} />
+							</label>
+							<label className="checkbox">
+								<input type="checkbox" checked={bool(draft, 'blocking', true)} onChange={e => patchDraft(proposal, { blocking: e.target.checked })} />
+								Blocks case closure
+							</label>
+						</>}
+
+						{proposal.actionType === 'update_work' && <div className="proposal-edit-row">
+							<label>New status
+								<select value={str(draft, 'status', 'waiting')} onChange={e => patchDraft(proposal, { status: e.target.value })}>
+									<option value="open">Open</option>
+									<option value="waiting">Waiting</option>
+									<option value="done">Done</option>
+								</select>
+							</label>
+							<label>Owner team
+								<input value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
+							</label>
+							<label>Due in (hours)
+								<input
+									type="number"
+									min={1}
+									max={168}
+									value={hoursFromNow(str(draft, 'dueAt'), 2)}
+									onChange={e => patchDraft(proposal, { dueAt: new Date(Date.now() + Math.max(1, Number(e.target.value) || 1) * 3600_000).toISOString() })}
+								/>
+							</label>
+						</div>}
+
+						{proposal.actionType === 'send_update' && <>
+							<label>Channel
+								<select value={str(draft, 'channel', 'web')} onChange={e => patchDraft(proposal, { channel: e.target.value })}>
+									<option value="web">Guest portal</option>
+									<option value="email">Email</option>
+								</select>
+							</label>
+							<label>Message to guest
+								<textarea rows={3} value={str(draft, 'text')} onChange={e => patchDraft(proposal, { text: e.target.value })} />
+							</label>
+						</>}
+
+						{proposal.actionType === 'contact_party' && <>
+							<div className="proposal-edit-row">
+								<label>Verified contact
+									{contacts.length > 0 ? <select value={str(draft, 'contactId')} onChange={e => patchDraft(proposal, { contactId: e.target.value })}>
+										{contacts.map(c => <option key={c.contactId} value={c.contactId}>{c.contactId} ({c.channels.join(', ')})</option>)}
+									</select> : <input value={str(draft, 'contactId')} onChange={e => patchDraft(proposal, { contactId: e.target.value })} />}
+								</label>
+								<label>Channel
+									<select value={str(draft, 'channel', 'email')} onChange={e => patchDraft(proposal, { channel: e.target.value })}>
+										<option value="email">Email</option>
+										<option value="phone">Phone</option>
+									</select>
+								</label>
+							</div>
+							<label>Purpose
+								<input value={str(draft, 'purpose')} onChange={e => patchDraft(proposal, { purpose: e.target.value })} />
+							</label>
+							<label>Message
+								<textarea rows={3} value={str(draft, 'message')} onChange={e => patchDraft(proposal, { message: e.target.value })} />
+							</label>
+						</>}
+
+						{proposal.actionType === 'record_observation' && <>
+							<div className="proposal-edit-row">
+								<label>Kind
+									<input value={str(draft, 'kind')} onChange={e => patchDraft(proposal, { kind: e.target.value })} />
+								</label>
+								<label>Source ref
+									<input value={str(draft, 'sourceRef')} onChange={e => patchDraft(proposal, { sourceRef: e.target.value })} />
+								</label>
+							</div>
+							<label>Finding summary
+								<textarea rows={2} value={str(draft, 'summary')} onChange={e => patchDraft(proposal, { summary: e.target.value })} />
+							</label>
+						</>}
+
+						{proposal.actionType === 'schedule_followup' && <>
+							<label>Send in (minutes)
+								<input
+									type="number"
+									min={1}
+									max={1440}
+									value={minutesFromNow(str(draft, 'dueAt'), 60)}
+									onChange={e => patchDraft(proposal, { dueAt: new Date(Date.now() + Math.max(1, Number(e.target.value) || 1) * 60_000).toISOString() })}
+								/>
+							</label>
+							<label>Follow-up purpose
+								<textarea rows={2} value={str(draft, 'purpose')} onChange={e => patchDraft(proposal, { purpose: e.target.value })} />
+							</label>
+						</>}
+					</div>}
+
+					{cardError && <p className="proposal-error" role="status">{cardError}</p>}
+
+					{!isApproved && <div className="proposal-actions">
+						<button
+							type="button"
+							className="compact-btn"
+							disabled={Boolean(busyId)}
+							onClick={() => void approve(proposal)}
+						>
+							{isBusy ? 'Running…' : isEditing ? 'Save & Approve' : 'Yes · Approve'}
+						</button>
+						<button
+							type="button"
+							className="secondary compact-btn"
+							disabled={Boolean(busyId)}
+							onClick={() => setEditingId(isEditing ? null : proposal.proposalId)}
+						>
+							{isEditing ? 'Cancel edit' : 'Edit'}
+						</button>
+						<button
+							type="button"
+							className="ghost-btn compact-btn"
+							disabled={Boolean(busyId)}
+							onClick={() => {
+								setEditingId(current => current === proposal.proposalId ? null : current)
+								setDismissedIds(prev => ({ ...prev, [proposal.proposalId]: true }))
+							}}
+						>
+							No · Dismiss
+						</button>
+					</div>}
+				</li>
+			})}
+		</ul> : response && !loading && <p className="muted">All suggested actions reviewed. Click Refresh options anytime for updated suggestions.</p>}
+
+		{dismissedCount > 0 && <div className="proposal-footer">
+			<button type="button" className="secondary compact-btn" onClick={() => setDismissedIds({})}>
+				Restore dismissed ({dismissedCount})
+			</button>
+		</div>}
+	</section>
+}

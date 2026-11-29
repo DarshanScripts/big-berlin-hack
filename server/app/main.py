@@ -22,6 +22,7 @@ from .intelligence import (
     answer_employee_rag,
     classify_cluster,
     derive_case_title,
+    propose_staff_actions,
     score_priority_urgency,
     synthesize_timeline_intelligence,
 )
@@ -380,6 +381,60 @@ def list_cases(status: c.Status | None = None, ownerTeam: str | None = None,
 def get_ops_case(case_id: str, user=Depends(staff)):
     with transaction() as db:
         return case_record(db, case_id, user)[1]
+
+
+@app.post("/api/ops/cases/{case_id}/proposals", response_model=c.CaseProposalsResponse)
+async def get_case_proposals(
+    case_id: str,
+    request: Request,
+    body: c.ProposalRequest | None = None,
+    user=Depends(staff),
+):
+    same_origin(request)
+    force_refresh = bool(body.forceRefresh) if body is not None else False
+    with transaction() as db:
+        row, snap = case_record(db, case_id, user)
+        seg_rows = db.execute(
+            "SELECT id, at, data FROM events WHERE case_id=? AND type='transcript.segment' ORDER BY seq",
+            (case_id,),
+        ).fetchall()
+        transcript = []
+        for srow in seg_rows:
+            sdata = json.loads(srow["data"])
+            if sdata.get("isFinal"):
+                transcript.append(sdata)
+        contact_rows = db.execute(
+            "SELECT id, email, phone FROM cases_contacts WHERE org=? AND reservation=? ORDER BY id",
+            (row["org"], row["reservation"]),
+        ).fetchall()
+        verified_contacts = []
+        for crow in contact_rows:
+            channels = []
+            if crow["email"]:
+                channels.append("email")
+            if crow["phone"]:
+                channels.append("phone")
+            if channels:
+                verified_contacts.append({"contactId": crow["id"], "channels": channels})
+        eq_rows = db.execute(
+            "SELECT data FROM source_records WHERE org=? AND kind='equipment' AND unit=? LIMIT 10",
+            (row["org"], row["unit"]),
+        ).fetchall()
+        equipment = [json.loads(r["data"]) for r in eq_rows]
+    result = await asyncio.to_thread(
+        propose_staff_actions,
+        case_id=case_id,
+        playbook=row["playbook"],
+        snapshot=snap,
+        transcript=transcript,
+        verified_contacts=verified_contacts,
+        equipment=equipment,
+        email_configured=outreach.configured(),
+        voice_configured=bool(settings.voice_service_token),
+        allow_llm=True,
+        force_refresh=force_refresh,
+    )
+    return c.CaseProposalsResponse.model_validate(result)
 
 
 @app.post("/api/ops/cases/{case_id}/actions", response_model=c.ActionReceipt, status_code=202)
