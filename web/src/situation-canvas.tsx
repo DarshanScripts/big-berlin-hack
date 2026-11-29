@@ -10,6 +10,7 @@ import { SubwayTracePanel } from './subway-trace'
 import { TimelineAxes } from './timeline-axes'
 import { useOpsLive } from './ops-live'
 import { VoicePanel } from './voice-panel'
+import { TicketDashboard } from './ticket-dashboard'
 import './situation-canvas.css'
 
 const DEFAULT_SPLIT = 68
@@ -23,6 +24,7 @@ function clampSplit(value: number): number {
 
 export function SituationCanvasPage({ situationId }: { situationId: string }) {
 	const gridRef = useRef<HTMLDivElement>(null)
+	const [dashboardOpen, setDashboardOpen] = useState(false)
 	const [splitPct, setSplitPct] = useState<number>(DEFAULT_SPLIT)
 	const [dragging, setDragging] = useState(false)
 	const [hoveredThread, setHoveredThread] = useState<ThreadTopic | null>(null)
@@ -183,6 +185,7 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 								)}
 							</div>
 
+							<button className="ticket-dashboard-trigger" type="button" onClick={() => setDashboardOpen(true)}>Dashboard</button>
 							<div className="sit-header-bar" role="region" aria-label="Timeline key">
 								<div className="sit-legend" aria-label="Status key">
 									<span className="sit-legend-item" data-tone="completed-older">Completed</span>
@@ -310,6 +313,7 @@ export function SituationCanvasPage({ situationId }: { situationId: string }) {
 					</div>
 
 					<VoicePanel scope={{ type: 'situation', id: situationId, caseIds: data?.liveCaseIds ?? [] }} />
+					{dashboardOpen && <TicketDashboard caseIds={data?.liveCaseIds ?? []} unitIds={data?.unitIds ?? []} onClose={() => setDashboardOpen(false)} />}
 				</div>
 			</div>
 		</MotionConfig>

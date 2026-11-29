@@ -79,3 +79,42 @@ def test_ticket_actions_update_situation_and_keep_deletion_audit(imported):
         assert "Ticket created: Replace radiator valve" in activity
         assert "Ticket updated: Replace radiator valve" in activity
         assert activity["Ticket deleted: Replace radiator valve"]["detail"] == removal["reason"]
+
+
+def test_staff_approves_new_unit_case_without_guest_reservation(imported):
+    from app.intelligence import _draft_chat_ticket
+    from app.store import transaction
+
+    with transaction() as db:
+        unit = db.execute(
+            "SELECT json_extract(data, '$.unitIds[0]') FROM source_records WHERE kind='situation' AND id='S10'"
+        ).fetchone()[0]
+    with TestClient(app) as staff, TestClient(app) as guest:
+        login(staff, "staff")
+        login(guest, "guest", S01)
+        draft = _draft_chat_ticket({
+            "actionType": "create_work", "caseId": None, "newUnitId": unit,
+            "kind": "Review police fine", "ownerTeam": "Finance", "detail": "Police called about noise.",
+        }, {}, {unit: "Hofgarten Penthouse"})
+        assert draft["newUnitId"] == unit
+        assert not staff.get("/api/ops/cases").json()["items"]
+        body = {"requestId": "approve-new-unit-case", "unitId": unit, "ticket": draft["proposal"]["data"]}
+        assert guest.post("/api/ops/cases", headers=BROWSER, json=body).status_code == 403
+        created = staff.post("/api/ops/cases", headers=BROWSER, json=body)
+        assert created.status_code == 201, created.text
+        case = created.json()
+        assert case["workItems"][0]["ownerTeam"] == "Finance"
+        assert case["workItems"][0]["scopeId"] == unit
+        assert staff.post("/api/ops/cases", headers=BROWSER, json=body).json()["caseId"] == case["caseId"]
+        situation = staff.get("/api/ops/situations/S10").json()
+        assert any(event["title"] == "Ticket created: Review police fine" for event in situation["events"])
+        assert guest.get("/api/guest/cases/" + case["caseId"]).status_code == 404
+        work = case["workItems"][0]
+        path = "/api/ops/cases/" + case["caseId"]
+        completed = staff.post(path + "/actions", headers=BROWSER, json={
+            "type": "update_work", "requestId": "complete-finance-ticket", "expectedVersion": case["version"],
+            "data": {"workId": work["workId"], "status": "done", "ownerTeam": "Finance",
+                     "dueAt": work["dueAt"], "evidenceIds": []},
+        })
+        assert completed.status_code == 202, completed.text
+        assert staff.get(path).json()["status"] == "closed"

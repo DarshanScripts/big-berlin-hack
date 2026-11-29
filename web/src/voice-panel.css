@@ -562,3 +562,40 @@
 
 .voice-action-request { align-items: end; display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.65rem 0; }
 .voice-action-request label { display: grid; flex: 1 1 12rem; gap: 0.25rem; min-width: 0; font-size: 0.76rem; color: var(--voice-muted); }
+
+.voice-records { padding: .65rem 0; border-top: 1px solid #dedede; }
+.voice-records > summary, .voice-record > summary { cursor: pointer; }
+.voice-record { padding: .65rem 0; border-bottom: 1px solid #e5e5e5; }
+.voice-record > summary { display: flex; justify-content: space-between; gap: 1rem; }
+.voice-record > summary span { color: #555; font-size: .8rem; }
+.voice-record dl { margin: .65rem 0; display: grid; gap: .4rem; }
+.voice-record dl > div { display: grid; grid-template-columns: 6rem 1fr; gap: .5rem; }
+.voice-record dt { color: #666; }
+.voice-record dd { margin: 0; overflow-wrap: anywhere; }
+.voice-record-message { white-space: pre-wrap; }
+.voice-actions .proposal-item, .voice-actions .proposal-done { background: transparent; border: 0; border-radius: 0; padding: .75rem 0; border-top: 1px solid #e0e0e0; }
+
+.voice-bubble .inline-ticket-approval {
+	margin-top: .65rem;
+	padding: .85rem 1rem;
+	background: #fff;
+	border: 1px solid #dedede;
+	border-radius: 14px;
+	box-shadow: none;
+}
+.inline-ticket-approval .card-head { margin: 0; }
+.inline-ticket-approval .card-head h2 { font-size: .85rem; color: #606060; font-weight: 500; }
+.inline-ticket-approval .ticket-case-label { margin: .2rem 0 0; color: #666; font-size: .85rem; }
+.inline-ticket-approval .proposal-list { margin: .55rem 0 0; padding: 0; }
+.inline-ticket-approval .proposal-item,
+.inline-ticket-approval .proposal-item.proposal-done {
+	padding: 0;
+	background: transparent;
+	border: 0;
+	border-radius: 0;
+}
+.inline-ticket-approval .proposal-top:not(:has(.badge.done)):not(:has(a)) { display: none; }
+.inline-ticket-approval .proposal-badges:empty { display: none; }
+.inline-ticket-approval .proposal-item h3 { margin: 0; }
+.inline-ticket-approval .proposal-preview { padding: 0; border: 0; background: none; }
+.inline-ticket-approval .proposal-done .badge { color: #444; background: #f1f1f1; border-color: #dedede; }

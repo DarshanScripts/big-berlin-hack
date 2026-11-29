@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { request, opsCasePath } from './api'
 import type { OpsCase } from './contracts'
 import { citationDocumentSchema } from './ops-data'
@@ -9,6 +10,7 @@ type Citation = {
 	sourceType?: string
 	label: string
 	excerpt?: string
+	occurredAt?: string | null
 	document?: CitationDocument | null
 	evidence?: { caseId: string; id: string }
 }
@@ -125,10 +127,18 @@ function TrailIcon({ icon }: { icon: string }) {
 
 type TrailRecord = { citation: Citation; root?: CitationDocument; unavailable?: boolean }
 
-export function CitationTrail({ citations }: { citations: Citation[] }) {
+const traceDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+function sourceTime(citation: Citation) {
+	const time = citation.occurredAt ? Date.parse(citation.occurredAt) : NaN
+	return Number.isFinite(time) ? time : Infinity
+}
+
+export function CitationTrail({ citations, summary }: { citations: Citation[]; summary: ReactNode }) {
 	const dialog = useRef<HTMLDialogElement>(null)
 	const generation = useRef(0)
 	const title = useId()
+	const [isOpen, setIsOpen] = useState(false)
 	const [selected, setSelected] = useState<ReturnType<typeof citationChannel>>()
 	const [records, setRecords] = useState<TrailRecord[]>([])
 	const groups = new Map<string, { channel: ReturnType<typeof citationChannel>; sources: Citation[] }>()
@@ -139,9 +149,10 @@ export function CitationTrail({ citations }: { citations: Citation[] }) {
 		else groups.set(channel.name, { channel, sources: [citation] })
 	}
 
-	async function open(channel: ReturnType<typeof citationChannel>, sources: Citation[]) {
+	async function open(sources: Citation[], channel?: ReturnType<typeof citationChannel>) {
 		const version = ++generation.current
 		setSelected(channel)
+		setIsOpen(true)
 		setRecords(sources.map(citation => ({ citation, root: citation.document ?? undefined })))
 		dialog.current?.showModal()
 		await Promise.all(sources.map(async (citation, index) => {
@@ -160,28 +171,45 @@ export function CitationTrail({ citations }: { citations: Citation[] }) {
 		{[...groups.values()].map(({ channel, sources }) => <button
 			type="button" className="citation-chip" key={channel.name}
 			aria-label={`Open ${channel.name} source trail`}
-			onClick={() => void open(channel, sources)}>
+			onClick={() => void open(sources, channel)}>
 			<TrailIcon icon={channel.icon} /><span>{channel.name}</span>
 		</button>)}
+		<button type="button" className="citation-chip citation-trace-button" aria-haspopup="dialog"
+			onClick={() => void open([...citations].sort((a, b) => {
+				const first = sourceTime(a)
+				const second = sourceTime(b)
+				return first === second ? 0 : first - second
+			}))}>Trace</button>
 		<dialog className="citation-dialog citation-trail-dialog" ref={dialog} aria-labelledby={title}
-			onClose={() => { generation.current++ }}>
+			onClose={() => { generation.current++; setIsOpen(false); dialog.current?.querySelector('.citation-dialog-body')?.scrollTo(0, 0) }}>
 			<header className="citation-dialog-header">
-				<h2 id={title}>{selected?.name} source trail</h2>
+				<h2 id={title}>{selected ? `${selected.name} source trail` : 'Source trace'}</h2>
 				<form method="dialog"><button type="submit" autoFocus>Close</button></form>
 			</header>
-			<ol className="citation-dialog-body citation-trail-records">
-				{records.map(({ citation, root, unavailable }, index) => <li key={index}>
-					<span className="citation-trail-node"><TrailIcon icon={selected?.icon ?? 'transcript'} /></span>
-					<div className="citation-trail-record">
-						<strong>{citation.label}</strong>
-						{root?.excerptOnly && <p className="citation-source-note">Retrieved excerpt</p>}
-						{root || citation.excerpt ? <div className="citation-document">{root?.text ?? citation.excerpt}</div>
-							: <p className="citation-source-note" role="status">
-								{unavailable || !citation.evidence ? 'Source text unavailable.' : 'Loading source…'}
-							</p>}
-					</div>
-				</li>)}
-			</ol>
+			<div className="citation-dialog-body" tabIndex={0} aria-label="Source records">
+				{isOpen && !selected && <section className="citation-trace-summary" aria-label="Summary">
+					<h3>Summary</h3>
+					<div>{summary}</div>
+				</section>}
+				<ol className="citation-trail-records">
+					{records.map(({ citation, root, unavailable }, index) => <li key={index}>
+						<span className="citation-trail-node"><TrailIcon icon={citationChannel(citation).icon} /></span>
+						<div className="citation-trail-record">
+							<strong>{citation.label}</strong>
+							{!selected && <div className="citation-trace-date">
+								{Number.isFinite(sourceTime(citation))
+									? <time dateTime={citation.occurredAt ?? undefined}>{traceDate.format(sourceTime(citation))}</time>
+									: 'Undated'}
+							</div>}
+							{(root?.excerptOnly || unavailable && citation.excerpt) && <p className="citation-source-note">Retrieved excerpt</p>}
+							{root || citation.excerpt ? <div className="citation-document">{root?.text ?? citation.excerpt}</div>
+								: <p className="citation-source-note" role="status">
+									{unavailable || !citation.evidence ? 'Source text unavailable.' : 'Loading source…'}
+								</p>}
+						</div>
+					</li>)}
+				</ol>
+			</div>
 		</dialog>
 	</div>
 }

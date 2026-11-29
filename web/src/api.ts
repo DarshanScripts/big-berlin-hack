@@ -40,6 +40,8 @@ const opsCallPath = (id: string) => '/api/ops/calls/' + encodeURIComponent(id)
 type Versioned = { requestId: string; expectedVersion: number }
 
 export const opsApi = {
+	createCase: (body: { requestId: string; unitId: string; ticket: Extract<StaffAction, { type: 'create_work' }>['data'] }) =>
+		request('/api/ops/cases', opsCase, body),
 	cases: (cursor?: string) => request('/api/ops/cases?' + new URLSearchParams(cursor ? { cursor } : {}), casePage),
 	calls: (mode?: 'handoff_pending', cursor?: string) => request('/api/ops/calls?' + new URLSearchParams({
 		...(mode && { mode }), ...(cursor && { cursor }),

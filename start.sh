@@ -319,7 +319,7 @@ start_worker() {
 	(
 		exec 9>&-
 		cd "$dir"
-		exec setsid env ARBIO_STAFF_VOICE_WORKER="$staff_voice" .venv/bin/python -m phone_agent.worker start --drain-timeout 0
+		exec setsid env ARBIO_STAFF_VOICE_WORKER="$staff_voice" LIVEKIT_STAFF_AGENT_NAME="$staff_agent_name" .venv/bin/python -m phone_agent.worker start --drain-timeout 0
 	) </dev/null >"$runtime/$name.log" 2>&1 &
 	pid=$!
 	for (( attempt=0; attempt<120; attempt++ )); do
@@ -341,7 +341,8 @@ start_worker() {
 vite_args=(--host 127.0.0.1 --port 5173 --strictPort)
 if [[ "$mode" == live ]]; then
 	ngrok_url="$(ensure_ngrok)"
-	api_env=(APP_ORIGIN="${APP_ORIGIN:-$web_url}")
+	staff_agent_name="${LIVEKIT_STAFF_AGENT_NAME:-arbio-staff-local-$(hostname)-$(id -u)-$$}"
+	api_env=(APP_ORIGIN="${APP_ORIGIN:-$web_url}" LIVEKIT_STAFF_AGENT_NAME="$staff_agent_name")
 	if [[ -n "$ngrok_url" ]]; then
 		api_env+=(PUBLIC_WEBHOOK_BASE_URL="$ngrok_url")
 		sync_vonage_webhooks "$ngrok_url"

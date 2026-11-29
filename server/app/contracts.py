@@ -30,7 +30,7 @@ class Message(Payload):
     direction: Literal["inbound", "outbound"]
     text: str
     occurredAt: AwareDatetime
-    channel: Literal["phone"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    channel: Literal["phone", "email"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CaseSummary(Payload):
@@ -76,6 +76,11 @@ class WorkItem(Payload):
 
 
 class Communication(Payload):
+    recipient: str | None = None
+    recipientAddress: str | None = None
+    providerId: str | None = None
+    sentAt: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    text: Text | None = Field(default=None, exclude_if=lambda value: value is None)
     communicationId: str
     channel: Literal["web", "phone", "email"]
     purpose: str
@@ -345,6 +350,8 @@ class ProposalRequest(Payload):
 
 
 class VerifiedContactSummary(Payload):
+    email: str | None = None
+    phone: str | None = None
     contactId: str
     channels: list[Literal["email", "phone"]]
 

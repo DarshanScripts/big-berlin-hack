@@ -192,6 +192,13 @@ def test_s01_two_phone_handoff_via_shared_voice_contract(live_env) -> None:
                 assert ops_snap["status"] == "open"
                 assert ops_snap["workItems"][0]["kind"] == "Heating repair"
                 assert ops_snap["workItems"][0]["status"] == "open"
+                events = staff.get("/api/ops/situations/S01").json()["events"]
+                assert any(
+                    event["kind"] == "transcript"
+                    and event["detail"] == "What did the technician find on the last boiler repair?"
+                    for event in events
+                )
+
 
                 # Pause assist keeps human audio relay working & allows manual request_lookup
                 p = staff.post(

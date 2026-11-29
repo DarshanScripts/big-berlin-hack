@@ -297,6 +297,11 @@ def test_s09_email_bounce_delivery_dedup_and_redacted_inbound_reply(deep_env, mo
         guest_texts = [m["text"] for m in after_in["messages"]]
         assert any("[access detail]" in t and "[email]" in t and "[number]" in t and "812499" not in t for t in guest_texts)
         assert not any("Spoofed email" in t for t in guest_texts)
+        events = staff.get("/api/ops/situations/S09").json()["events"]
+        assert any("Your FRITZ!Box connection is restored." in event["detail"] for event in events)
+        assert any(event["title"] == "Email received" and "[access detail]" in event["detail"] for event in events)
+        assert all("Spoofed email" not in event["detail"] for event in events)
+
         with transaction() as db:
             review = db.execute("SELECT provider_id FROM inbound_mail_review WHERE provider_id='in_spoof_1'").fetchone()
             assert review is not None

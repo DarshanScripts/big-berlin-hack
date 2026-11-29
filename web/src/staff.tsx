@@ -358,11 +358,12 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 			title: 'Case opened', detail: '',
 		})
 		events.push(...item.messages.map((message): TimelineEvent => ({
-			id: message.messageId, kind: 'message', timestamp: message.occurredAt,
-			channel: message.channel === 'phone' ? 'call' : undefined,
+			id: message.messageId, kind: message.channel === 'phone' ? 'transcript' : 'message', timestamp: message.occurredAt,
+			channel: message.channel === 'phone' ? 'transcript' : message.channel === 'email' ? 'gmail' : undefined,
 			title: message.channel === 'phone'
 				? message.direction === 'inbound' ? 'Guest phone transcript' : 'Voice assistant reply'
-				: message.direction === 'inbound' || message.direction === 'guest' ? 'Guest message' : 'Support reply',
+				: message.channel === 'email' ? 'Email received'
+					: message.direction === 'inbound' || message.direction === 'guest' ? 'Guest message' : 'Support reply',
 			detail: message.text,
 		})))
 		events.push(...item.attempts.map((attempt): TimelineEvent => ({
@@ -395,9 +396,9 @@ function StaffWorkspace({ caseId }: { caseId: string }) {
 				: communication.status === 'delivered' || communication.status === 'sent' || communication.status === 'received'
 					? 'completed'
 					: 'assigned',
-			timestamp: communication.updatedAt,
+			timestamp: communication.sentAt ?? communication.updatedAt,
 			title: communication.purpose,
-			detail: communication.channel + ' · ' + communication.status,
+			detail: [communication.channel + ' · ' + communication.status, communication.text].filter(Boolean).join('\n\n'),
 		})))
 	}
 	events.push(...live.segments.filter(segment => segment.isFinal).map((segment): TimelineEvent => ({

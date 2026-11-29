@@ -3,7 +3,7 @@ import { z } from 'zod'
 const stamp = z.iso.datetime({ offset: true })
 export const status = z.enum(['open', 'waiting', 'closed'])
 export const workStatus = z.enum(['open', 'waiting', 'done'])
-const message = z.object({ messageId: z.string(), direction: z.string(), text: z.string(), occurredAt: stamp, channel: z.literal('phone').nullish() })
+const message = z.object({ messageId: z.string(), direction: z.string(), text: z.string(), occurredAt: stamp, channel: z.enum(['phone', 'email']).nullish() })
 export const guestCase = z.object({
 	caseId: z.string(), status, ownerTeam: z.string(), nextUpdateAt: stamp.nullable(), messages: z.array(message),
 })
@@ -54,7 +54,7 @@ const work = z.object({
 	detail: z.string().nullish(),
 })
 const communication = z.object({
-	communicationId: z.string(), channel: z.enum(['web', 'phone', 'email']), purpose: z.string(), status: z.string(), updatedAt: stamp,
+	communicationId: z.string(), channel: z.enum(['web', 'phone', 'email']), purpose: z.string(), status: z.string(), updatedAt: stamp, text: z.string().nullish(), sentAt: stamp.nullish(), recipient: z.string().nullish(), recipientAddress: z.string().nullish(), providerId: z.string().nullish(),
 })
 const attempt = z.object({ eventId: z.string(), summary: z.string(), occurredAt: stamp, evidenceIds: z.array(z.string()) })
 export const transcriptSegment = z.object({
@@ -137,6 +137,7 @@ export const proposedActionType = z.enum([
 	'schedule_followup',
 ])
 export const verifiedContactSummary = z.object({
+	email: z.string().nullish(), phone: z.string().nullish(),
 	contactId: z.string(),
 	channels: z.array(z.enum(['email', 'phone'])),
 })

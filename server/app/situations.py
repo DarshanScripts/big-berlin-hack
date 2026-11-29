@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Request
 
 from .contracts import Payload
+from .outreach import include_outbound_email_text
 from .intelligence import (
     Channel,
     Cluster,
@@ -59,6 +60,7 @@ class Situation(SituationRow):
     urgency: Urgency
     briefSource: Literal["llm", "derived"]
     liveCaseIds: list[str]
+    unitIds: list[str] = []
     relatedSituations: list[RelatedSituation] = []
     events: list[HistoryEvent]
 
@@ -190,14 +192,20 @@ def _collect_live_case_events(db, org: str, reservations: list[str], unit_ids: l
             active_call = snap["activeCall"]
         for msg in snap.get("messages", []):
             is_in = msg.get("direction") in {"inbound", "guest"}
+            channel = msg.get("channel")
+            kind = "transcript" if channel == "phone" else "message"
+            title = ("Caller" if is_in else "Voice agent") if channel == "phone" else (
+                ("Email received" if is_in else "Email sent") if channel == "email" else
+                ("Guest message" if is_in else "Support reply")
+            )
             live_events.append({
                 "id": f"live-msg-{msg['messageId']}",
-                "kind": "message",
+                "kind": kind,
                 "timestamp": msg["occurredAt"],
-                "title": "Guest message" if is_in else "Support reply",
+                "title": title,
                 "detail": msg.get("text", ""),
-                "channel": "chat",
-                "sourceLabel": "Guest portal",
+                "channel": normalize_channel("transcript" if channel == "phone" else channel, kind),
+                "sourceLabel": "Guest portal" if not channel else source_label(channel, kind),
                 "state": "assigned" if is_in else "completed",
             })
         for ev in snap.get("evidence", []):
@@ -213,26 +221,42 @@ def _collect_live_case_events(db, org: str, reservations: list[str], unit_ids: l
                     "sourceLabel": source_label(raw_ch, "update"),
                     "state": "completed" if ev["sourceType"] == "guest_confirmation" else "critical" if ev["sourceType"] == "technician_finding" else "assigned",
                 })
+        include_outbound_email_text(db, snap)
         for comm in snap.get("communications", []):
             ch = comm.get("channel", "web")
             status = comm.get("status", "")
+            email_body = comm.get("text")
             live_events.append({
                 "id": f"live-comm-{comm['communicationId']}",
                 "kind": "call" if ch == "phone" else "update",
-                "timestamp": comm["updatedAt"],
+                "timestamp": comm.get("sentAt") or comm["updatedAt"],
                 "title": comm.get("purpose", "Outreach"),
-                "detail": f"{ch} · {status}",
+                "detail": f"{ch} · {status}" + (f"\n\n{email_body}" if email_body else ""),
                 "channel": normalize_channel(ch, "call" if ch == "phone" else "update"),
                 "sourceLabel": source_label(ch, "call" if ch == "phone" else "update"),
                 "state": "critical" if status in {"bounced", "failed"} else "completed" if status in {"delivered", "sent", "received", "update_conveyed"} else "assigned",
             })
         activity = db.execute(
-            "SELECT id, type, at, data FROM events WHERE case_id=? AND type IN ('work.changed','handoff.requested','call.state') ORDER BY seq",
+            "SELECT id, type, at, data FROM events WHERE case_id=? AND type IN ('work.changed','handoff.requested','call.state','transcript.segment') ORDER BY seq",
             (case_id,),
         ).fetchall()
         for event in activity:
             payload = json.loads(event["data"])
-            if event["type"] == "work.changed":
+            if event["type"] == "transcript.segment":
+                if not payload.get("isFinal") or not payload.get("text"):
+                    continue
+                live_events.append({
+                    "id": f"live-transcript-{event['id']}",
+                    "kind": "transcript",
+                    "timestamp": payload.get("occurredAt") or event["at"],
+                    "title": {"caller": "Caller", "staff": "Staff", "assistant": "Voice agent"}.get(
+                        payload.get("speaker"), "Call transcript"),
+                    "detail": payload["text"],
+                    "channel": "transcript",
+                    "sourceLabel": "Call transcript",
+                    "state": "completed",
+                })
+            elif event["type"] == "work.changed":
                 operation = payload["operation"]
                 live_events.append({
                     "id": f"live-work-{event['id']}",
@@ -428,7 +452,7 @@ def _load_situation_detail(org: str, situation_id: str, team: str | None = None,
         if lev["id"] not in seen_event_ids:
             seen_event_ids.add(lev["id"])
             raw_events.append(lev)
-    raw_events.sort(key=lambda ev: str(ev["timestamp"]))
+    raw_events.sort(key=lambda ev: datetime.fromisoformat(str(ev["timestamp"])).timestamp())
     return row, item, raw_events, equipment, live_case_ids, work_items, active_call, related_situations, merged_snapshot
 
 
@@ -884,6 +908,7 @@ def situation_router(staff, same_origin):
             urgency=intel["urgency"],
             briefSource=intel["source"],
             liveCaseIds=live_case_ids,
+            unitIds=item.get("unitIds", []),
             relatedSituations=related_situations,
             events=events,
         )

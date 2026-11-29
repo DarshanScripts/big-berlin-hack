@@ -34,6 +34,20 @@ createRoot(root).render(
 		<main id="content" tabIndex={-1} className="sit-canvas-main">
 			<SituationCanvasPage situationId={decodeURIComponent(situationCanvasMatch[1] ?? 'S09')} />
 		</main>
+	) : !staff && path !== '/enroll' ? (
+		<div className="gv3-shell">
+			<a className="skip" href="#content">Skip to content</a>
+			<header className="gv3-header">
+				<span className="gv3-brand">arbio.</span>
+				<span className="gv3-status">
+					<span className="gv3-status-dot" aria-hidden="true" />
+					{import.meta.env.MODE === 'fixtures' ? 'Demo data' : '24/7 Support'}
+				</span>
+			</header>
+			<main id="content" tabIndex={-1} className="gv3-main">
+				<GuestPage path={path} />
+			</main>
+		</div>
 	) : (
 		<>
 			<a className="skip" href="#content">Skip to content</a>
@@ -51,7 +65,7 @@ createRoot(root).render(
 				</div>
 			</header>
 			<main id="content" tabIndex={-1} className={staff ? 'staff' : 'guest'}>
-				{staff ? <StaffPage path={path} /> : path === '/enroll' ? <Enrollment /> : <GuestPage path={path} />}
+				{staff ? <StaffPage path={path} /> : <Enrollment />}
 			</main>
 		</>
 	),

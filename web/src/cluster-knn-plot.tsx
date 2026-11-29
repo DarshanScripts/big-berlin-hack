@@ -27,15 +27,15 @@ const REGION_INDEX: Record<UrgencyRegion, number> = {
 }
 
 const REGION_RGBA: Record<number, [number, number, number, number]> = {
-	0: [184, 83, 76, 30],
-	1: [164, 115, 35, 28],
-	2: [55, 126, 100, 26],
+	0: [184, 83, 76, 18],
+	1: [164, 115, 35, 16],
+	2: [55, 126, 100, 15],
 }
 
 const REGION_RGBA_ACTIVE: Record<number, [number, number, number, number]> = {
-	0: [184, 83, 76, 48],
-	1: [164, 115, 35, 44],
-	2: [55, 126, 100, 42],
+	0: [184, 83, 76, 34],
+	1: [164, 115, 35, 30],
+	2: [55, 126, 100, 28],
 }
 
 const SOOTHING_EASE = [0.16, 1, 0.3, 1] as const
@@ -209,7 +209,7 @@ function drawKnnField(
 				data[off] = 17
 				data[off + 1] = 28
 				data[off + 2] = 46
-				data[off + 3] = 54
+				data[off + 3] = 22
 			} else {
 				const rgba = highlightIdx === cls ? REGION_RGBA_ACTIVE[cls] : REGION_RGBA[cls]
 				const dimFactor = highlightIdx !== -1 && highlightIdx !== cls ? 0.35 : 1
@@ -359,27 +359,30 @@ export function ClusterKnnPlot({
 						role="img"
 						aria-label="Priority and urgency KNN cluster plot"
 					>
-						<g className="clu-crosshair-grid" aria-hidden="true">
-							{xTickPositions.map((tx, idx) => (
-								<line key={`vx-${idx}`} className="clu-cross-guide" x1={tx} y1={topY + 6} x2={tx} y2={bottomY - 6} />
-							))}
-							{yTickPositions.map((ty, idx) => (
-								<line key={`hy-${idx}`} className="clu-cross-guide" x1={originX + 6} y1={ty} x2={endX - 6} y2={ty} />
-							))}
-						</g>
+						{!compact ? (
+							<g className="clu-crosshair-grid" aria-hidden="true">
+								{xTickPositions.map((tx, idx) => (
+									<line key={`vx-${idx}`} className="clu-cross-guide" x1={tx} y1={topY + 6} x2={tx} y2={bottomY - 6} />
+								))}
+								{yTickPositions.map((ty, idx) => (
+									<line key={`hy-${idx}`} className="clu-cross-guide" x1={originX + 6} y1={ty} x2={endX - 6} y2={ty} />
+								))}
+							</g>
+						) : null}
 
 						{placedLinks.length > 0 ? (
 							<g className="clu-shared-links" aria-hidden="true">
 								{placedLinks.map((link, idx) => {
 									const relatedHover = hoveredId === link.fromUnitId || hoveredId === link.toUnitId
 									const showLabel = relatedHover || showSharedLabels
+									const baseOpacity = compact ? 0 : 0.34
 									return (
 										<g key={link.id}>
 											<motion.path
 												className={`clu-shared-arc${relatedHover || showSharedLabels ? ' is-active' : ''}`}
 												d={link.path}
 												initial={{ pathLength: 0, opacity: 0 }}
-												animate={{ pathLength: 1, opacity: relatedHover || showSharedLabels ? 0.92 : 0.34 }}
+												animate={{ pathLength: 1, opacity: relatedHover || showSharedLabels ? 0.88 : baseOpacity }}
 												transition={{
 													pathLength: { duration: 0.75, delay: 0.25 + idx * 0.1, ease: SOOTHING_EASE },
 													opacity: { duration: 0.22 },

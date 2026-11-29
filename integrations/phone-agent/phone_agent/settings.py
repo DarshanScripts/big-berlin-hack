@@ -41,11 +41,13 @@ class LiveKitSettings(Settings):
     livekit_api_key: str
     livekit_api_secret: SecretStr
     livekit_agent_name: str = DEFAULT_AGENT_NAME
+    livekit_staff_agent_name: str = ""
 
 
 class AgentSettings(LiveKitSettings):
     gradium_api_key: SecretStr
     gradium_language: str = "en"
+    gradium_staff_language: str = "any"
     gradium_voice_id: str = ""
     google_api_key: SecretStr
     gemini_model: str = "gemini-3.5-flash"

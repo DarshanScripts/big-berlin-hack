@@ -146,7 +146,7 @@ export function AiActionProposals({
 	highlighted?: boolean
 	onProposalsUpdated?: (count: number) => void
 	onExecuted?: (actionType: ProposedActionType, title: string) => void
-	ticketDraft?: { label: string; proposal: ProposedStaffAction }
+	ticketDraft?: { label: string; proposal: ProposedStaffAction; newUnitId?: string | null }
 }) {
 	const headingId = useId()
 	const [response, setResponse] = useState<CaseProposalsResponse>()
@@ -159,6 +159,7 @@ export function AiActionProposals({
 	const [editingId, setEditingId] = useState<string | null>(null)
 	const [drafts, setDrafts] = useState<Record<string, Record<string, unknown>>>({})
 	const [busyId, setBusyId] = useState<string | null>(null)
+	const [createdCaseId, setCreatedCaseId] = useState<string>()
 	const [approvedIds, setApprovedIds] = useState<Record<string, string>>({})
 	const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({})
 	const [cardErrors, setCardErrors] = useState<Record<string, string>>({})
@@ -224,12 +225,18 @@ export function AiActionProposals({
 		})
 		const body = { ...action, expectedVersion: item.version }
 		try {
-			await opsApi.action(item.caseId, { ...body, requestId: approvalKey.for(body) })
+			if (ticketDraft?.newUnitId && action.type === 'create_work') {
+				const newCase = { unitId: ticketDraft.newUnitId, ticket: { ...action.data, scope: 'unit' as const } }
+				const created = await opsApi.createCase({ ...newCase, requestId: approvalKey.for(newCase) })
+				setCreatedCaseId(created.caseId)
+			} else {
+				await opsApi.action(item.caseId, { ...body, requestId: approvalKey.for(body) })
+			}
 			approvalKey.reset()
-			setApprovedIds(prev => ({ ...prev, [proposal.proposalId]: 'Approved · Executed' }))
+			setApprovedIds(prev => ({ ...prev, [proposal.proposalId]: ticketDraft ? 'Approved' : 'Approved · Executed' }))
 			setEditingId(current => current === proposal.proposalId ? null : current)
 			onExecuted?.(proposal.actionType, proposal.title)
-			await refresh()
+			if (!ticketDraft?.newUnitId) await refresh()
 		} catch (cause) {
 			let message = errorText(cause)
 			if (cause instanceof ApiError && cause.status === 409) {
@@ -248,19 +255,21 @@ export function AiActionProposals({
 	}
 
 	const allProposals = ticketDraft ? [ticketDraft.proposal] : response?.proposals ?? []
-	const visibleProposals = allProposals.filter(p => !dismissedIds[p.proposalId])
+	const visibleProposals = allProposals.filter(p => !dismissedIds[p.proposalId] && !approvedIds[p.proposalId])
 	const dismissedCount = allProposals.length - visibleProposals.length
 	const contacts = response?.verifiedContacts ?? []
 
+	if (ticketDraft && (approvedIds[ticketDraft.proposal.proposalId] || dismissedIds[ticketDraft.proposal.proposalId])) return null
+
 	return <section
-		className={'card compact-card proposals-card' + (highlighted ? ' live-updated' : '')}
+		className={'card compact-card proposals-card' + (ticketDraft ? ' inline-ticket-approval' : '') + (highlighted ? ' live-updated' : '')}
 		id={ticketDraft ? undefined : 'ai-actions'}
 		aria-labelledby={headingId}
 	>
 		<div className="card-head">
 			<div className="card-head-left">
 				<h2 id={headingId}>{ticketDraft ? 'Ticket approval' : 'AI suggested actions'}</h2>
-				<span className="badge proposal-guard-badge">Requires staff approval</span>
+
 				{highlighted && <span className="updated-pill"><span className="live-dot" />Updated</span>}
 			</div>
 			{!ticketDraft && <button
@@ -272,7 +281,7 @@ export function AiActionProposals({
 				{loading ? 'Analyzing…' : 'Refresh options'}
 			</button>}
 		</div>
-		{ticketDraft && <p className="proposal-preview">{ticketDraft.label}</p>}
+		{ticketDraft && <p className="ticket-case-label">{ticketDraft.label}</p>}
 
 		{allowInstructions && <form className="voice-action-request" onSubmit={event => {
 			event.preventDefault()
@@ -308,17 +317,24 @@ export function AiActionProposals({
 				>
 					<div className="proposal-top">
 						<div className="proposal-badges">
-							<span className={'proposal-kind kind-' + proposal.actionType}>{actionBadgeLabel[proposal.actionType]}</span>
-							<span className={'proposal-prio prio-' + proposal.priority}>{proposal.priority}</span>
+							{!ticketDraft && <span className={'proposal-kind kind-' + proposal.actionType}>{actionBadgeLabel[proposal.actionType]}</span>}
+
 						</div>
 						{isApproved && <span className="badge done">{approvedIds[proposal.proposalId]}</span>}
+						{isApproved && createdCaseId && <a href={'/ops/cases/' + encodeURIComponent(createdCaseId)}>Open case</a>}
 					</div>
 					<h3>{proposal.title}</h3>
-					<p className="proposal-rationale">{proposal.rationale}</p>
+
 					{proposal.evidenceIds.length > 0 && <ul className="sources">{proposal.evidenceIds.map(id => <li key={id}>
 						<EvidenceCitationSource caseId={item.caseId} id={id} records={item.evidence} />
 					</li>)}</ul>}
-					{!isEditing && <p className="proposal-preview">{previewSummary(proposal, draft)}</p>}
+					{!isEditing && !(ticketDraft && proposal.actionType === 'delete_work' && str(draft, 'reason') === 'Requested deletion by employee') && <p className="proposal-preview">{previewSummary(proposal, draft)}</p>}
+					{!isEditing && proposal.actionType === 'send_update' && str(draft, 'channel') === 'email' &&
+						<p className="proposal-preview">To: {contacts.find(contact => contact.contactId === 'guest')?.email ?? 'Guest email unavailable'}</p>}
+					{!isEditing && proposal.actionType === 'contact_party' && <p className="proposal-preview">To: {(() => {
+						const contact = contacts.find(entry => entry.contactId === str(draft, 'contactId'))
+						return str(draft, 'channel') === 'phone' ? contact?.phone ?? 'Phone unavailable' : contact?.email ?? 'Email unavailable'
+					})()}</p>}
 
 					{isEditing && !isApproved && <div className="proposal-editor">
 						{proposal.actionType === 'create_work' && <>
@@ -327,14 +343,14 @@ export function AiActionProposals({
 							</label>
 							<div className="proposal-edit-row">
 								<label>Scope
-									<select value={str(draft, 'scope', 'unit')} onChange={e => patchDraft(proposal, { scope: e.target.value })}>
+									<select disabled={Boolean(ticketDraft?.newUnitId)} value={str(draft, 'scope', 'unit')} onChange={e => patchDraft(proposal, { scope: e.target.value })}>
 										<option value="unit">Unit</option>
 										<option value="building">Shared building</option>
 										<option value="reservation">Reservation</option>
 									</select>
 								</label>
 								<label>Owner team
-									<input value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
+									<input list="arbio-proposal-teams" value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
 								</label>
 								<label>Due in (hours)
 									<input
@@ -364,7 +380,7 @@ export function AiActionProposals({
 								</select>
 							</label>
 							<label>Owner team
-								<input value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
+								<input list="arbio-proposal-teams" value={str(draft, 'ownerTeam')} onChange={e => patchDraft(proposal, { ownerTeam: e.target.value })} />
 							</label>
 							<label>Due in (hours)
 								<input
@@ -400,7 +416,7 @@ export function AiActionProposals({
 							<div className="proposal-edit-row">
 								<label>Verified contact
 									{contacts.length > 0 ? <select value={str(draft, 'contactId')} onChange={e => patchDraft(proposal, { contactId: e.target.value })}>
-										{contacts.map(c => <option key={c.contactId} value={c.contactId}>{c.contactId} ({c.channels.join(', ')})</option>)}
+										{contacts.map(c => <option key={c.contactId} value={c.contactId}>{c.contactId} · {[c.email, c.phone].filter(Boolean).join(' · ')}</option>)}
 									</select> : <input value={str(draft, 'contactId')} onChange={e => patchDraft(proposal, { contactId: e.target.value })} />}
 								</label>
 								<label>Channel
@@ -457,7 +473,7 @@ export function AiActionProposals({
 							disabled={Boolean(busyId) || stale}
 							onClick={() => void approve(proposal)}
 						>
-							{isBusy ? 'Running…' : proposal.actionType === 'delete_work' ? 'Approve deletion' : isEditing ? 'Save & Approve' : 'Yes · Approve'}
+							{isBusy ? 'Running…' : proposal.actionType === 'delete_work' ? 'Approve deletion' : isEditing ? 'Save & Approve' : ticketDraft ? 'Approve' : 'Yes · Approve'}
 						</button>
 						<button
 							type="button"
@@ -476,7 +492,7 @@ export function AiActionProposals({
 								setDismissedIds(prev => ({ ...prev, [proposal.proposalId]: true }))
 							}}
 						>
-							No · Dismiss
+							{ticketDraft ? 'Dismiss' : 'No · Dismiss'}
 						</button>
 					</div>}
 				</li>
@@ -488,5 +504,10 @@ export function AiActionProposals({
 				Restore dismissed ({dismissedCount})
 			</button>
 		</div>}
+		<datalist id="arbio-proposal-teams">
+			<option value="IT STAFF" />
+			<option value="ROOM STAFF" />
+			<option value="FINANCE STAFF" />
+		</datalist>
 	</section>
 }

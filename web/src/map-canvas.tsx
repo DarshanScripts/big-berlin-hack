@@ -201,6 +201,7 @@ export function MapCanvasPage() {
 	const gridRef = useRef<HTMLDivElement>(null)
 	const [splitPct, setSplitPct] = useState<number>(DEFAULT_SPLIT)
 	const [dragging, setDragging] = useState(false)
+	const [viewMode, setViewMode] = useState<'split' | 'priority' | 'map'>('split')
 	const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null)
 	const [focusedUnitId, setFocusedUnitId] = useState<string | null>(null)
 	const rawId = useId()
@@ -309,36 +310,69 @@ export function MapCanvasPage() {
 					<section className="sit-col sit-col-timeline" aria-label="Portfolio priority plot and building map">
 						<div className="map-header">
 							<h1 className="sit-plot-title">Portfolio Map</h1>
+							<div className="map-view-switch" role="tablist" aria-label="Portfolio view">
+								<button
+									type="button"
+									role="tab"
+									aria-selected={viewMode === 'split'}
+									className={`map-view-tab${viewMode === 'split' ? ' is-active' : ''}`}
+									onClick={() => setViewMode('split')}
+								>
+									Split
+								</button>
+								<button
+									type="button"
+									role="tab"
+									aria-selected={viewMode === 'priority'}
+									className={`map-view-tab${viewMode === 'priority' ? ' is-active' : ''}`}
+									onClick={() => setViewMode('priority')}
+								>
+									Priority
+								</button>
+								<button
+									type="button"
+									role="tab"
+									aria-selected={viewMode === 'map'}
+									className={`map-view-tab${viewMode === 'map' ? ' is-active' : ''}`}
+									onClick={() => setViewMode('map')}
+								>
+									Map
+								</button>
+							</div>
 						</div>
 
 						{error && !data ? (
 							<p className="sit-plot-notice" role="status">{error}</p>
 						) : null}
 
-						<div className="map-stack">
-							<div className="map-priority-panel" aria-label="Priority cluster plot">
-								<ClusterKnnPlot
-									units={units}
-									sharedLinks={data?.sharedLinks ?? []}
-									highlightRegion={null}
-									showSharedLabels={false}
-									compact
-									onSelectUnit={handleSelectUnitFromPlot}
-								/>
-							</div>
+						<div className={`map-stack is-${viewMode}`}>
+							{viewMode !== 'map' ? (
+								<div className="map-priority-panel" aria-label="Priority cluster plot">
+									<ClusterKnnPlot
+										units={units}
+										sharedLinks={data?.sharedLinks ?? []}
+										highlightRegion={null}
+										showSharedLabels={false}
+										compact={viewMode === 'split'}
+										onSelectUnit={handleSelectUnitFromPlot}
+									/>
+								</div>
+							) : null}
 
-							<div className="map-geo-panel">
-								<BuildingMap
-									buildings={buildings}
-									unitsByBuilding={unitsByBuilding}
-									highlightRegion={null}
-									selectedBuildingId={selectedBuildingId}
-									onSelectBuilding={b => {
-										setFocusedUnitId(null)
-										setSelectedBuildingId(b.buildingId)
-									}}
-								/>
-							</div>
+							{viewMode !== 'priority' ? (
+								<div className="map-geo-panel">
+									<BuildingMap
+										buildings={buildings}
+										unitsByBuilding={unitsByBuilding}
+										highlightRegion={null}
+										selectedBuildingId={selectedBuildingId}
+										onSelectBuilding={b => {
+											setFocusedUnitId(null)
+											setSelectedBuildingId(b.buildingId)
+										}}
+									/>
+								</div>
+							) : null}
 						</div>
 					</section>
 

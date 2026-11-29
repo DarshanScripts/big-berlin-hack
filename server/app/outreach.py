@@ -9,6 +9,73 @@ import httpx
 
 from .store import Problem, append_event, encode, new_id, now, settings, transaction
 
+TEAM_CONTACTS = {
+    "IT STAFF": ("it-staff", "adityaladwa11@gmail.com"),
+    "ROOM STAFF": ("room-staff", "darshannolkha123@gmail.com"),
+    "FINANCE STAFF": ("finance-staff", "adityaladawa09@gmail.com"),
+}
+TEAM_BY_CONTACT_ID = {cid: (team, addr) for team, (cid, addr) in TEAM_CONTACTS.items()}
+
+
+def resolve_team_contact(owner_team: str | None, work_kind: str = "") -> tuple[str, str, str]:
+    blob = f"{owner_team or ''} {work_kind or ''}".lower()
+    if any(tok in blob for tok in ("it staff", "wifi", "wi-fi", "internet", "router", "smart lock", "lock", "network", "tech", "tv")):
+        team = "IT STAFF"
+    elif any(tok in blob for tok in ("finance", "refund", "reimburse", "billing", "invoice", "payout", "compensation", "fine", "charge")):
+        team = "FINANCE STAFF"
+    else:
+        team = "ROOM STAFF"
+    cid, addr = TEAM_CONTACTS[team]
+    return team, cid, addr
+
+
+def notify_team_for_work(db, item: dict, work: dict, operation: str, unit_name: str = "") -> None:
+    if not configured():
+        return
+    team, contact_id, addr = resolve_team_contact(work.get("ownerTeam"), work.get("kind", ""))
+    comm_id = new_id()
+    at = now().isoformat()
+    unit_label = unit_name or work.get("scopeId") or "Unit"
+    subject = f"[{team}] Ticket {operation}: {work.get('kind', 'Work item')} ({unit_label})"
+    lines = [
+        f"Team: {team} ({addr})",
+        f"Action: Ticket {operation}",
+        f"Ticket: {work.get('kind', 'Work item')}",
+        f"Unit: {unit_label}",
+        f"Status: {work.get('status', 'open')}",
+        f"Due: {work.get('dueAt', '')}",
+    ]
+    if work.get("detail"):
+        lines.append(f"Details: {work['detail']}")
+    message = "\n".join(lines)
+    item.setdefault("communications", []).append(dict(
+        communicationId=comm_id,
+        channel="email",
+        purpose=f"Team dispatch · {team}",
+        status="queued",
+        updatedAt=at,
+        recipient=team,
+        recipientAddress=addr,
+    ))
+    db.execute(
+        "INSERT INTO jobs VALUES (?,?,?,?,?,?)",
+        (
+            new_id(),
+            "outbound_email",
+            item["caseId"],
+            at,
+            "queued",
+            encode({
+                "communicationId": comm_id,
+                "contactId": contact_id,
+                "teamName": team,
+                "toEmail": addr,
+                "subject": subject,
+                "message": message,
+            }),
+        ),
+    )
+
 
 def configured():
     return bool(settings.resend_api_key and settings.email_from)
@@ -17,6 +84,59 @@ def configured():
 def email_address(value):
     _, address = parseaddr(value or "")
     return address if "@" in address else None
+
+
+def include_outbound_email_text(db, item):
+    rows = db.execute(
+        "SELECT kind,payload FROM jobs WHERE case_id=? AND kind IN ('outbound_email','outbound_phone')", (item["caseId"],)
+    ).fetchall()
+    messages = {}
+    case_row = db.execute("SELECT org,reservation FROM cases WHERE id=?", (item["caseId"],)).fetchone()
+    for communication in item["communications"]:
+        if communication["channel"] == "web":
+            communication["recipient"] = "Guest portal"
+            matches = [msg for msg in item.get("messages", []) if msg.get("direction") == "outbound"
+                       and msg.get("channel") != "phone" and msg.get("occurredAt", "") <= communication["updatedAt"]]
+            if matches:
+                communication["text"] = matches[-1]["text"]
+    for row in rows:
+        payload = json.loads(row["payload"])
+        if payload.get("communicationId") and payload.get("message"):
+            messages[payload["communicationId"]] = (payload, row["kind"])
+    for communication in item["communications"]:
+        entry = messages.get(communication["communicationId"])
+        if not entry:
+            continue
+        payload, kind = entry
+        communication["text"] = payload["message"]
+        cid = payload.get("contactId")
+        team_meta = TEAM_BY_CONTACT_ID.get(cid)
+        communication["recipient"] = "Guest" if cid == "guest" else (payload.get("teamName") or (team_meta[0] if team_meta else cid))
+        communication["providerId"] = payload.get("providerId")
+        contact = db.execute(
+            "SELECT email,phone FROM cases_contacts WHERE org=? AND reservation=? AND id=?",
+            (case_row["org"], case_row["reservation"], cid),
+        ).fetchone() if case_row else None
+        address = contact["email" if kind == "outbound_email" else "phone"] if contact else None
+        if not address and kind == "outbound_email":
+            address = payload.get("toEmail") or (team_meta[1] if team_meta else None)
+        if address:
+            communication["recipientAddress"] = address
+    if not messages:
+        return item
+    sent_at = dict(db.execute(
+        """SELECT json_extract(data, '$.communicationId'), MIN(at)
+           FROM events WHERE case_id=? AND type='case.updated'
+             AND json_extract(data, '$.status') IN ('accepted','sent','delivered')
+           GROUP BY json_extract(data, '$.communicationId')""",
+        (item["caseId"],),
+    ).fetchall())
+    for communication in item["communications"]:
+        communication_id = communication["communicationId"]
+        if communication_id in messages:
+            if communication_id in sent_at:
+                communication["sentAt"] = sent_at[communication_id]
+    return item
 
 
 def apply_resolution(db, item):
@@ -74,9 +194,12 @@ def claim():
         job = dict(row)
         job["payload"] = json.loads(row["payload"])
         case = db.execute("SELECT org,reservation FROM cases WHERE id=?", (row["case_id"],)).fetchone()
+        cid = job["payload"]["contactId"]
         contact = db.execute("SELECT email FROM cases_contacts WHERE org=? AND reservation=? AND id=?",
-                             (case["org"], case["reservation"], job["payload"]["contactId"])).fetchone()
-        job["email"] = email_address(contact["email"]) if contact else None
+                             (case["org"], case["reservation"], cid)).fetchone() if case else None
+        fallback_email = job["payload"].get("toEmail") or (TEAM_BY_CONTACT_ID[cid][1] if cid in TEAM_BY_CONTACT_ID else None)
+        raw_email = (contact["email"] if contact and contact["email"] else fallback_email)
+        job["email"] = email_address(raw_email) if raw_email else None
         return job
 
 
@@ -175,7 +298,7 @@ def send(job):
         complete(job, "needs_review")
         return
     body = {"from": settings.email_from, "to": [job["email"]],
-            "subject": "Arbio support update", "text": payload["message"]}
+            "subject": payload.get("subject") or "Arbio support update", "text": payload["message"]}
     if settings.email_reply_domain:
         body["reply_to"] = f'case-{job["case_id"]}@{settings.email_reply_domain}'
     try:
@@ -292,7 +415,7 @@ def receive(provider_id):
         item = json.loads(row["snapshot"])
         at = now().isoformat()
         if contact["id"] == "guest":
-            item["messages"].append(dict(messageId=new_id(), direction="inbound", text=text, occurredAt=at))
+            item["messages"].append(dict(messageId=new_id(), direction="inbound", text=text, occurredAt=at, channel="email"))
         else:
             item["evidence"].append(dict(evidenceId=new_id(), sourceType="inbound_email", sourceRecordId=provider_id,
                                          scope="unit", scopeId=row["unit"], effectiveAt=at, excerpt=text, visibility="staff"))

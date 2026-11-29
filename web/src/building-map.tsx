@@ -24,49 +24,18 @@ function buildMarkerHtml(
 	selected: boolean,
 	fanSide: 'none' | 'left' | 'right',
 ): string {
-	const dotsHtml = units
-		.map(u => `<span class="map-unit-dot" data-region="${classifyUnitRegion(u)}"></span>`)
-		.join('')
-
-	const alerts: string[] = []
-	if (building.criticalLockCount > 0) alerts.push('9% lock')
-	if (building.conflictCount > 0) alerts.push('Overlap')
-	if (building.unreadEmailCount > 0) {
-		alerts.push(building.unreadEmailCount > 1 ? `${building.unreadEmailCount} unread` : 'Unread mail')
-	}
-
-	const alertsHtml = alerts.length
-		? `<div class="map-pin-alerts">${alerts
-				.slice(0, 2)
-				.map(a => `<span class="map-pin-alert${a === '9% lock' || a === 'Overlap' ? ' is-critical' : ' is-warning'}">${escapeHtml(a)}</span>`)
-				.join('')}</div>`
-		: ''
-
-	const pulseHtml = region === 'critical' ? '<span class="map-pin-pulse"></span>' : ''
 	const fanClass = fanSide === 'left' ? ' is-fan-left' : fanSide === 'right' ? ' is-fan-right' : ''
+	const count = units.length || building.unitCount
+	const urgentCount = building.urgentCount
 
 	return `
 		<div class="map-bldg-pin${dimmed ? ' is-dimmed' : ''}${selected ? ' is-selected' : ''}${fanClass}" data-region="${region}">
-			<div class="map-pin-orb-wrap">
-				${pulseHtml}
-				<div class="map-pin-orb" data-region="${region}">
-					<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-						<path d="M4 21V7a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14" />
-						<path d="M14 11h4a2 2 0 0 1 2 2v8" />
-						<path d="M2 21h20" />
-						<path d="M8 9h.01M11 9h.01M8 13h.01M11 13h.01M8 17h.01M11 17h.01M17 15h.01M17 18h.01" />
-					</svg>
-				</div>
-				<span class="map-pin-tip" data-region="${region}"></span>
+			<div class="map-pin-pill" data-region="${region}">
+				<span class="map-pin-status-dot" data-region="${region}"></span>
+				<span class="map-pin-name">${escapeHtml(building.propertyName)}</span>
+				<span class="map-pin-count">${urgentCount > 0 ? `${urgentCount} urgent` : `${count} apt${count === 1 ? '' : 's'}`}</span>
 			</div>
-			<div class="map-pin-card">
-				<div class="map-pin-name-row">
-					<span class="map-pin-name">${escapeHtml(building.propertyName)}</span>
-					<span class="map-unit-dots">${dotsHtml}</span>
-				</div>
-				<div class="map-pin-addr">${escapeHtml(building.city)} · ${escapeHtml(building.shortAddress)}</div>
-				${alertsHtml}
-			</div>
+			<span class="map-pin-anchor-dot" data-region="${region}"></span>
 		</div>
 	`
 }

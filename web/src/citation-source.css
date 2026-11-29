@@ -71,7 +71,7 @@ button.citation-source-link.rag-cite { padding: .1rem .45rem; }
 
 .citation-trail-dialog { color: #242424; border-color: #d6d6d6; }
 .citation-trail-dialog .citation-dialog-header { border-color: #e4e4e4; }
-.citation-trail-records { margin: 0; list-style: none; }
+.citation-trail-records { margin: 0; padding: 0; list-style: none; }
 .citation-trail-records li {
 	position: relative;
 	display: grid;
@@ -106,3 +106,25 @@ button.citation-source-link.rag-cite { padding: .1rem .45rem; }
 }
 .citation-trail-record > strong { display: block; margin-bottom: .3rem; }
 .citation-trail-record .citation-source-note { margin: 0 0 .3rem; color: #555; }
+
+.voice-panel button.citation-trace-button {
+	background: #ea6a28;
+	border-color: #ea6a28;
+	color: #20150f;
+	font-weight: 650;
+}
+
+.voice-panel button.citation-trace-button:hover {
+	background: #f78b54;
+	color: #20150f;
+}
+
+.citation-trace-summary {
+	margin-bottom: 1rem;
+	padding-bottom: .8rem;
+	border-bottom: 1px solid #e4e4e4;
+}
+
+.citation-trace-summary h3 { margin: 0 0 .35rem; font-size: .85rem; }
+.citation-trace-summary p { margin: 0; }
+.citation-trace-date { margin-bottom: .35rem; color: #595959; font-size: .8rem; }

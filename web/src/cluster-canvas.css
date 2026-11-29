@@ -132,9 +132,9 @@
 
 .clu-bands-field {
 	position: absolute;
-	border-radius: 22px;
+	border-radius: 18px;
 	overflow: hidden;
-	border: 1px solid var(--v3-line);
+	border: 1px solid rgba(17, 28, 46, 0.08);
 	background-color: #fafbfd;
 	pointer-events: none;
 	z-index: 1;
@@ -144,6 +144,8 @@
 	width: 100%;
 	height: 100%;
 	display: block;
+	filter: blur(0.6px);
+	transform: scale(1.01);
 }
 
 .clu-cross-guide {
@@ -326,10 +328,11 @@
 }
 
 .clu-apt-circle.is-compact {
-	width: 42px;
-	height: 42px;
-	font-size: 0.78rem;
-	box-shadow: 0 6px 14px rgba(17, 28, 46, 0.09);
+	width: 36px;
+	height: 36px;
+	font-size: 0.72rem;
+	border-width: 2px;
+	box-shadow: 0 4px 12px rgba(17, 28, 46, 0.07);
 }
 
 .clu-apt-circle[data-region="critical"] {

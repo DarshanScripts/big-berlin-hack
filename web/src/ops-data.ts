@@ -38,6 +38,7 @@ export const situationSchema = situationRow.extend({
 	urgency: urgencySchema.optional(),
 	briefSource: z.enum(['llm', 'derived']).optional(),
 	liveCaseIds: z.array(z.string()).optional(),
+	unitIds: z.array(z.string()).default([]),
 	relatedSituations: z.array(relatedSituationSchema).default([]),
 	events: z.array(z.object({
 		id: z.string(),
@@ -81,12 +82,14 @@ export const agentChatResponseSchema = z.object({
 		label: z.string(),
 		excerpt: z.string(),
 		document: citationDocumentSchema.nullish(),
+		occurredAt: z.string().nullish(),
 	})),
 	suggestedNextStep: z.string().nullish(),
 	ticketDraft: z.object({
 		caseId: z.string(),
 		caseLabel: z.string(),
 		caseVersion: z.number().int(),
+		newUnitId: z.string().nullish(),
 		proposal: proposedStaffAction,
 	}).nullish(),
 	source: z.enum(['rag_llm', 'rag_derived']),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { guestApi } from './api'
+import './guest-v3.css'
 import { CaseFacts, Conversation, PageTitle } from './shared'
 import { errorText, formatTime, usePoll, useRequestKey } from './hooks'
 
@@ -12,7 +13,7 @@ function rememberCase(caseId: string) {
 
 function RecentCaseLink() {
 	const [caseId] = useState(() => sessionStorage.getItem(recentCaseKey))
-	return caseId && <a className="back" href={'/guest/cases/' + encodeURIComponent(caseId)}>View your support case</a>
+	return caseId && <a className="gv3-link" href={'/guest/cases/' + encodeURIComponent(caseId)}>View your support case</a>
 }
 
 function CallSupport({ caseId }: { caseId?: string }) {
@@ -37,18 +38,18 @@ function CallSupport({ caseId }: { caseId?: string }) {
 		finally { setBusy(false) }
 	}
 
-	return <section className="card phone">
+	return <section className="gv3-section">
 		<h2>Support by phone</h2>
-		<p>Get a one-time code to connect your call to your stay.</p>
-		<button className="secondary" onClick={getCode} disabled={busy}>{busy ? 'Requesting code…' : phone ? 'Get a new code' : 'Call Support'}</button>
-		{error && <p role="alert">{error}</p>}
-		<div aria-live="polite">
-			{phone && <div className="phone-code">
+		<p className="gv3-section-note">Get a one-time code to connect your call directly to your stay.</p>
+		<button className="gv3-ghost" onClick={getCode} disabled={busy}>{busy ? 'Requesting code…' : phone ? 'Get a new code' : 'Call Support'}</button>
+		{error && <p className="gv3-alert" role="alert">{error}</p>}
+		<div aria-live="polite" style={{ width: '100%' }}>
+			{phone && <div className="gv3-phone-code">
 				{expired ? <p>Code expired. Get a new code before calling.</p> : <>
 					<p>Enter this code when prompted.</p>
-					<strong>{phone.code}</strong>
+					<strong className="gv3-phone-digits">{phone.code}</strong>
 					<p>Expires {formatTime(phone.expiresAt)}</p>
-					<a className="button" href={'tel:' + phone.dialNumber}>Call {phone.dialNumber}</a>
+					<a className="gv3-cta" href={'tel:' + phone.dialNumber}>Call {phone.dialNumber}</a>
 				</>}
 			</div>}
 		</div>
@@ -75,18 +76,29 @@ function ReportIssue() {
 	}
 
 	return <>
-		<a className="back" href="/">Back to Get Help</a>
-		<PageTitle>Report an issue</PageTitle>
-		<form className="card form" onSubmit={submit} aria-busy={busy}>
-			<label>Issue type<select required value={issueType} onChange={event => setIssueType(event.target.value)} disabled={busy}>
-				<option value="">Choose an issue</option>
-				<option value="internet">Internet and Wi-Fi</option>
-				<option value="heating">Heating</option>
-				<option value="other">Other issue</option>
-			</select></label>
-			<label>What happened?<textarea required rows={5} value={text} onChange={event => setText(event.target.value)} disabled={busy} /></label>
-			{error && <p role="alert">{error}</p>}
-			<button disabled={busy || !text.trim() || !issueType}>{busy ? 'Sending…' : 'Send report'}</button>
+		<div className="gv3-hero">
+			<a className="gv3-back" href="/help">← Back to Get Help</a>
+			<PageTitle>Report an issue</PageTitle>
+			<p className="gv3-lead">Share what happened and our team will follow up right here.</p>
+		</div>
+		<form className="gv3-form" onSubmit={submit} aria-busy={busy}>
+			<label className="gv3-field">
+				Issue type
+				<select required value={issueType} onChange={event => setIssueType(event.target.value)} disabled={busy}>
+					<option value="">Choose an issue</option>
+					<option value="internet">Internet and Wi-Fi</option>
+					<option value="heating">Heating</option>
+					<option value="other">Other issue</option>
+				</select>
+			</label>
+			<label className="gv3-field">
+				What happened?
+				<textarea required rows={4} value={text} onChange={event => setText(event.target.value)} disabled={busy} placeholder="Describe the issue in your apartment…" />
+			</label>
+			{error && <p className="gv3-alert" role="alert">{error}</p>}
+			<div className="gv3-actions">
+				<button className="gv3-cta" disabled={busy || !text.trim() || !issueType}>{busy ? 'Sending…' : 'Send report'}</button>
+			</div>
 		</form>
 	</>
 }
@@ -118,23 +130,32 @@ function GuestCasePage({ caseId }: { caseId: string }) {
 	}
 
 	return <>
-		<a className="back" href="/">Back to Get Help</a>
-		<PageTitle>Your support case</PageTitle>
-		{error && <p role="alert">{error}</p>}
+		<div className="gv3-hero">
+			<a className="gv3-back" href="/help">← Back to Get Help</a>
+			<PageTitle>Your support case</PageTitle>
+		</div>
+		{error && <p className="gv3-alert" role="alert">{error}</p>}
 		{data ? <>
 			<CaseFacts item={data} />
-			<section className="card">
+			<section className="gv3-section" style={{ borderTop: 'none', paddingTop: 0 }}>
 				<h2>Conversation</h2>
 				<Conversation messages={data.messages} />
-				<form className="form" onSubmit={send} aria-busy={busy}>
-					<label>Your message<textarea required rows={3} value={text} onChange={event => setText(event.target.value)} disabled={busy} /></label>
-					{sendError && <p role="alert">{sendError}</p>}
-					<button disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
-					<div role="status">{notice}</div>
-				</form>
+				<div className="gv3-reply-wrap">
+					<form className="gv3-form" onSubmit={send} aria-busy={busy}>
+						<label className="gv3-field">
+							Your message
+							<textarea required rows={3} value={text} onChange={event => setText(event.target.value)} disabled={busy} placeholder="Write a reply…" />
+						</label>
+						{sendError && <p className="gv3-alert" role="alert">{sendError}</p>}
+						<div className="gv3-actions">
+							<button className="gv3-cta" disabled={busy || !text.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
+							<div className="gv3-notice" role="status">{notice}</div>
+						</div>
+					</form>
+				</div>
 			</section>
 			<CallSupport caseId={caseId} />
-		</> : !error && <p role="status">Loading your case…</p>}
+		</> : !error && <p className="gv3-lead" role="status">Loading your case…</p>}
 	</>
 }
 
@@ -143,13 +164,14 @@ export function GuestPage({ path }: { path: string }) {
 	if (caseId) return <GuestCasePage caseId={decodeURIComponent(caseId)} />
 	if (path === '/help/report') return <ReportIssue />
 	return <>
-		<PageTitle focus={false}>Get Help</PageTitle>
-		<section className="card entry">
-			<h2>Something wrong with your stay?</h2>
-			<p>Tell us what happened and follow the updates here.</p>
-			<a className="button" href="/help/report">Report an issue</a>
-		</section>
-		<RecentCaseLink />
+		<div className="gv3-hero">
+			<PageTitle focus={false}>Get Help</PageTitle>
+			<p className="gv3-lead">Something wrong with your stay? Tell us what happened and follow live updates here.</p>
+			<div className="gv3-actions">
+				<a className="gv3-cta" href="/help/report">Report an issue</a>
+				<RecentCaseLink />
+			</div>
+		</div>
 		<CallSupport />
 	</>
 }

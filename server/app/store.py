@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     livekit_api_secret: str = ""
     livekit_sip_host: str = ""
     livekit_agent_name: str = "bbh-phone-agent"
+    livekit_staff_agent_name: str = ""
     livekit_callback_sip_user: str = ""
     vonage_api_key: str = ""
     vonage_api_secret: str = ""
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
     vonage_webhook_signature_secret: str = ""
     gradium_api_key: str = ""
     gradium_language: str = "en"
+    gradium_staff_language: str = "any"
     gradium_voice_id: str = ""
     clickhouse_host: str = ""
     clickhouse_port: int = 8443

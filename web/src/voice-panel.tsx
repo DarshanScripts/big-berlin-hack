@@ -8,7 +8,7 @@ import type { ThreadMessageLike } from '@assistant-ui/react'
 import { MarkdownTextPrimitive } from '@assistant-ui/react-markdown'
 import { opsApi } from './api'
 import type { CallState, OpsCase, Suggestion } from './contracts'
-import { errorText, formatTime, usePoll } from './hooks'
+import { errorText, usePoll } from './hooks'
 import type { AgentChatResponse } from './ops-data'
 import { useOpsLive } from './ops-live'
 import { CallControls } from './staff-call'
@@ -27,7 +27,7 @@ import './voice-panel.css'
 
 type Scope = { type: 'global' } | { type: 'situation'; id: string; caseIds: readonly string[] }
 type ChatScope = { type: 'global' } | { type: 'situation' | 'case'; id: string }
-type Speaker = 'Client' | 'Staff' | 'Voice agent' | 'You' | 'Staff copilot' | 'Private suggestion' | 'Actions'
+type Speaker = 'Client' | 'Staff' | 'Voice agent' | 'You' | 'Staff copilot' | 'Private suggestion'
 type Entry = {
 	id: string
 	at: string
@@ -57,18 +57,6 @@ const GRAIN_COLOR_FROM = '#cfc6b1'
 const GRAIN_COLOR_TO = '#ea6a28'
 const GRAIN_SPEED = 1
 const GRAIN_ORB_FALLBACK_SIZE = 196
-
-function workStatusTone(status: string): string {
-	if (status === 'done') return 'completed-latest'
-	if (status === 'waiting') return 'assigned'
-	return 'critical'
-}
-
-function workStatusLabel(status: string): string {
-	if (status === 'done') return 'Accomplished'
-	if (status === 'waiting') return 'Pending'
-	return 'Open'
-}
 
 function useCompactViewport() {
 	const [narrow, setNarrow] = useState(() =>
@@ -277,6 +265,10 @@ export function VoicePanel({ scope = globalScope }: { scope?: Scope }) {
 	const calls = usePoll(loadCalls, 12000)
 	useOpsLive(() => void calls.refresh())
 	const [selection, setSelection] = useState<string>()
+	const [chat, setChat] = useState<Entry[]>([])
+	const [voicePhase, setVoicePhase] = useState<StaffVoicePhase>()
+	const voice = useRef<ReturnType<typeof openStaffVoice> | null>(null)
+	useEffect(() => () => { voice.current?.close() }, [])
 	const [unlinkedResult, setUnlinkedResult] = useState<CallState>()
 
 	const scopedIds = scope.type === 'situation' ? scope.caseIds : emptyCases
@@ -301,10 +293,15 @@ export function VoicePanel({ scope = globalScope }: { scope?: Scope }) {
 			</select>
 		</div>}
 		{calls.error && <p className="voice-notice" role="status">{calls.error}</p>}
-		{caseId ? <CaseVoice key={caseId} caseId={caseId} offeredCall={offer?.caseId === caseId ? offer : undefined} />
+		{caseId ? <CaseVoice key={caseId} chat={chat} setChat={setChat} voice={voice} voicePhase={voicePhase} setVoicePhase={setVoicePhase} caseId={caseId} offeredCall={offer?.caseId === caseId ? offer : undefined} />
 			: <VoiceThread
 				key={scope.type === 'global' ? 'global' : scope.id}
 				scope={scope}
+				chat={chat}
+				setChat={setChat}
+				voice={voice}
+				voicePhase={voicePhase}
+				setVoicePhase={setVoicePhase}
 				entries={[]}
 				call={call}
 				topBrief={call && <CallBrief call={call} refresh={() => calls.refresh(true)} onResult={result => {
@@ -336,7 +333,13 @@ function CallBrief({ call, refresh, onResult }: { call: CallState; refresh: () =
 	</motion.details>
 }
 
-function CaseVoice({ caseId, offeredCall }: { caseId: string; offeredCall?: CallState }) {
+function CaseVoice({ caseId, offeredCall, chat, setChat, voice, voicePhase, setVoicePhase }: {
+	caseId: string; offeredCall?: CallState
+	chat: Entry[]; setChat: React.Dispatch<React.SetStateAction<Entry[]>>
+	voice: React.RefObject<ReturnType<typeof openStaffVoice> | null>
+	voicePhase?: StaffVoicePhase
+	setVoicePhase: React.Dispatch<React.SetStateAction<StaffVoicePhase | undefined>>
+}) {
 	const live = useStaffCase(caseId)
 	const call = live.call && (!offeredCall || live.call.version >= offeredCall.version)
 		? { ...offeredCall, ...live.call } : offeredCall
@@ -344,9 +347,6 @@ function CaseVoice({ caseId, offeredCall }: { caseId: string; offeredCall?: Call
 	const callId = call?.callId
 	const segments = useMemo(() => live.segments.filter(segment => !callId || segment.callId === callId), [live.segments, callId])
 	const suggestions = useMemo(() => live.suggestions.filter(suggestion => !callId || suggestion.callId === callId), [live.suggestions, callId])
-	const showActions = Boolean(snapshot && (
-		snapshot.workItems.length || snapshot.communications.length || (call && !isActive(call))
-	))
 	const entries = useMemo<Entry[]>(() => [
 		...segments.map(segment => ({
 			id: `caption:${segment.callId}:${segment.sequence}`,
@@ -362,13 +362,16 @@ function CaseVoice({ caseId, offeredCall }: { caseId: string; offeredCall?: Call
 			text: suggestion.suggestedReply,
 			suggestion,
 		})),
-		...(showActions ? [{ id: 'actions:' + caseId, at: '', speaker: 'Actions' as const, text: '' }] : []),
-	], [caseId, segments, showActions, suggestions])
-	const finalCount = segments.filter(segment => segment.isFinal).length
+	], [segments, suggestions])
 	const hasHumanDialogue = segments.some(segment => segment.speaker === 'staff' || segment.speaker === 'caller')
 
 	return <VoiceThread
 		scope={{ type: 'case', id: caseId }}
+		chat={chat}
+		setChat={setChat}
+		voice={voice}
+		voicePhase={voicePhase}
+		setVoicePhase={setVoicePhase}
 		entries={entries}
 		item={snapshot}
 		call={call}
@@ -382,76 +385,10 @@ function CaseVoice({ caseId, offeredCall }: { caseId: string; offeredCall?: Call
 			const result = await opsApi.pause(call.callId, { expectedVersion: call.version, requestId: crypto.randomUUID() })
 			live.syncCall({ ...call, ...result })
 		} : undefined}
-		actions={snapshot && <CaseActions item={snapshot} call={call} finalCount={finalCount} refresh={live.refresh} />}
 	/>
 }
 
-function CaseActions({ item, call, finalCount, refresh }: {
-	item: OpsCase; call?: CallState; finalCount: number; refresh: () => Promise<OpsCase>
-}) {
-	return <motion.div
-		className="voice-actions"
-		layout
-		initial={{ opacity: 0, y: 10 }}
-		animate={{ opacity: 1, y: 0 }}
-		transition={{ duration: 0.36, ease: SOOTHING_EASE }}
-	>
-		{(!call || !isActive(call)) && <AiActionProposals item={item} callMode={call?.mode} callState={call?.state}
-			finalTranscriptCount={finalCount} allowInstructions refresh={refresh} />}
-		<AnimatePresence>
-			{item.workItems.length > 0 && <motion.details
-				key="work-list"
-				layout
-				initial={{ opacity: 0, y: 8 }}
-				animate={{ opacity: 1, y: 0 }}
-				exit={{ opacity: 0, y: -6 }}
-				transition={{ duration: 0.3, ease: SOOTHING_EASE }}
-			>
-				<summary>Tickets ({item.workItems.length})</summary>
-				<ul className="voice-ticket-list">{item.workItems.map(work => <motion.li
-					key={work.workId}
-					className="voice-ticket-item"
-					layout
-					initial={{ opacity: 0, x: -6 }}
-					animate={{ opacity: 1, x: 0 }}
-					transition={{ duration: 0.28, ease: SOOTHING_EASE }}
-				>
-					<div className="voice-ticket-item-top">
-						<strong>{work.kind}</strong>
-						<span className="sit-status-pill" data-tone={workStatusTone(work.status)}>{workStatusLabel(work.status)}</span>
-					</div>
-					<span className="voice-ticket-item-meta">{work.ownerTeam} · Due {formatTime(work.dueAt)}</span>
-				</motion.li>)}</ul>
-			</motion.details>}
-			{item.communications.length > 0 && <motion.details
-				key="comm-list"
-				layout
-				initial={{ opacity: 0, y: 8 }}
-				animate={{ opacity: 1, y: 0 }}
-				exit={{ opacity: 0, y: -6 }}
-				transition={{ duration: 0.3, ease: SOOTHING_EASE }}
-			>
-				<summary>Outreach ({item.communications.length})</summary>
-				<ul className="voice-ticket-list">{item.communications.map(comm => <motion.li
-					key={comm.communicationId}
-					className="voice-ticket-item"
-					layout
-					initial={{ opacity: 0, x: -6 }}
-					animate={{ opacity: 1, x: 0 }}
-					transition={{ duration: 0.28, ease: SOOTHING_EASE }}
-				>
-					<div className="voice-ticket-item-top">
-						<strong>{comm.purpose}</strong>
-						<span className="sit-status-pill" data-tone="completed-latest">{comm.status}</span>
-					</div>
-					<span className="voice-ticket-item-meta">{comm.channel}</span>
-				</motion.li>)}</ul>
-			</motion.details>}
-		</AnimatePresence>
-	</motion.div>
-}
-
-const Feed = createContext<{ entries: Map<string, Entry>; item?: OpsCase; actions?: React.ReactNode }>({ entries: new Map() })
+const Feed = createContext<{ entries: Map<string, Entry>; item?: OpsCase }>({ entries: new Map() })
 
 function AttachmentLabel({ name }: { name: string }) {
 	return <>
@@ -466,10 +403,9 @@ function AttachmentLabel({ name }: { name: string }) {
 function VoiceMessage() {
 	const id = useAuiState(state => state.message.id)
 	const reduceMotion = useReducedMotion()
-	const { entries, item, actions } = useContext(Feed)
+	const { entries, item } = useContext(Feed)
 	const entry = entries.get(id)
 	if (!entry) return null
-	if (entry.speaker === 'Actions') return <MessagePrimitive.Root className="voice-action-row">{actions}</MessagePrimitive.Root>
 	const suggestion = entry.suggestion
 	const evidence = suggestion?.evidenceIds.map(id => ({
 		id,
@@ -488,17 +424,19 @@ function VoiceMessage() {
 		>
 			<header><strong>{entry.speaker}</strong>{entry.interim && <span className="voice-speaking-tag">Speaking</span>}</header>
 			{entry.suggestion && <p className="voice-suggestion-summary">{entry.suggestion.summary}</p>}
-			{entry.text && <div className="voice-msg-body"><MessagePrimitive.Parts components={{
+			{entry.text && !(ticket && entry.text === 'Review the ticket draft to approve it.') && <div className="voice-msg-body"><MessagePrimitive.Parts components={{
 				Text: entry.speaker === 'Staff copilot' ? CopilotMarkdown : TranscriptText,
 			}} /></div>}
 			{entry.attachments?.length ? <ul className="voice-files">{entry.attachments.map((name, index) => <li key={index}><AttachmentLabel name={name} /></li>)}</ul> : null}
 			{(entry.suggestion?.nextAction || entry.answer?.suggestedNextStep) && <p className="voice-next-step">{entry.suggestion?.nextAction || entry.answer?.suggestedNextStep}</p>}
-			{sources?.length ? <CitationTrail citations={sources} /> : null}
+			{sources?.length ? <CitationTrail citations={sources} summary={entry.suggestion?.summary ?? (
+				<MessagePrimitive.Parts components={{ Text: CopilotMarkdown }} />
+			)} /> : null}
 			{ticket && <AiActionProposals
 				item={{ caseId: ticket.caseId, version: ticket.caseVersion }}
 				finalTranscriptCount={0}
 				refresh={() => opsApi.get(ticket.caseId)}
-				ticketDraft={{ label: ticket.caseLabel, proposal: ticket.proposal }}
+				ticketDraft={{ label: ticket.caseLabel, proposal: ticket.proposal, newUnitId: ticket.newUnitId }}
 			/>}
 		</motion.div>
 	</MessagePrimitive.Root>
@@ -507,40 +445,43 @@ function VoiceMessage() {
 function VoiceThread({
 	scope,
 	entries,
+	chat,
+	setChat,
+	voice,
+	voicePhase,
+	setVoicePhase,
 	item,
 	call,
 	connection,
 	hasHumanDialogue,
 	topBrief,
-	actions,
 	onPauseActiveCall,
 }: {
 	scope: ChatScope
 	entries: Entry[]
+	chat: Entry[]
+	setChat: React.Dispatch<React.SetStateAction<Entry[]>>
+	voice: React.RefObject<ReturnType<typeof openStaffVoice> | null>
+	voicePhase?: StaffVoicePhase
+	setVoicePhase: React.Dispatch<React.SetStateAction<StaffVoicePhase | undefined>>
 	item?: OpsCase
 	call?: CallState
 	connection?: string
 	hasHumanDialogue?: boolean
 	topBrief?: React.ReactNode
-	actions?: React.ReactNode
 	onPauseActiveCall?: () => Promise<void>
 }) {
-	const [chat, setChat] = useState<Entry[]>([])
 	const [draft, setDraft] = useState('')
 	const [files, setFiles] = useState<File[]>([])
 	const [busy, setBusy] = useState(false)
 	const [error, setError] = useState('')
-	const [voicePhase, setVoicePhase] = useState<StaffVoicePhase>()
 	const voiceListening = Boolean(voicePhase)
 	const voiceSpeaking = voicePhase === 'speaking'
 	const fileInput = useRef<HTMLInputElement>(null)
 	const textInput = useRef<HTMLInputElement>(null)
 	const pending = useRef<AbortController | null>(null)
-	const voice = useRef<ReturnType<typeof openStaffVoice> | null>(null)
-
 	useEffect(() => () => {
 		pending.current?.abort()
-		voice.current?.close()
 	}, [])
 
 	const ordered = useMemo(() => [...entries, ...chat].sort((a, b) => {
@@ -553,11 +494,11 @@ function VoiceThread({
 		content: entry.text,
 		...(entry.streaming && { status: { type: 'running' } }),
 	})), [ordered])
-	const feed = useMemo(() => ({ entries: new Map(ordered.map(entry => [entry.id, entry])), item, actions }), [ordered, item, actions])
+	const feed = useMemo(() => ({ entries: new Map(ordered.map(entry => [entry.id, entry])), item }), [ordered, item])
 	const runtime = useExternalStoreRuntime({ messages, convertMessage: identity, onNew: readOnly })
 
 	const hasPayload = Boolean(draft.trim() || files.length > 0)
-	const hasStageContent = ordered.some(entry => entry.speaker !== 'Actions') || Boolean(call)
+	const hasStageContent = ordered.length > 0 || Boolean(call)
 
 	async function submitQuestion(rawQuestion: string, attachedFiles: File[]) {
 		const question = rawQuestion.trim()
@@ -738,6 +679,7 @@ function evidenceCitation(caseId: string, evidenceId: string, evidence?: OpsCase
 		label: item?.sourceRecordId ?? evidenceId,
 		sourceType: item?.sourceType,
 		excerpt: item?.excerpt,
+		occurredAt: item?.effectiveAt,
 		evidence: { caseId, id: evidenceId },
 	}
 }

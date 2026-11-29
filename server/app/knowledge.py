@@ -323,7 +323,7 @@ def search(org, revision, scope_ids, query):
     elif stale:
         _trigger_background_refresh()
 
-    scope_set = set(scope_ids)
+    scope_set = set(scope_ids) if scope_ids else None
     with _vector_lock:
         snapshot = list(_vector_chunks)
     if snapshot:
@@ -334,7 +334,7 @@ def search(org, revision, scope_ids, query):
                 if (
                     row["org"] == org
                     and row["revision"] == revision
-                    and row["scope_id"] in scope_set
+                    and (scope_set is None or row["scope_id"] in scope_set)
                     and row["model"] == settings.gemini_embedding_model
                     and row["dimensions"] == dims
                 ):
@@ -348,19 +348,35 @@ def search(org, revision, scope_ids, query):
                 ]
 
     client = _pooled_client()
-    raw_rows = client.query(
-        """SELECT source_id, scope_id, effective_at, excerpt
-           FROM arbio_knowledge_chunks FINAL
-           WHERE org={org:String} AND revision={revision:String} AND scope_id IN {scopes:Array(String)}
-             AND effective_at <= now() AND model={model:String} AND dimensions={dimensions:UInt16}
-           ORDER BY cosineDistance(embedding, {vector:Array(Float32)}) LIMIT 5""",
-        parameters=dict(
-            org=org,
-            revision=revision,
-            scopes=scope_ids,
-            model=settings.gemini_embedding_model,
-            dimensions=dims,
-            vector=vector,
-        ),
-    ).result_rows
+    if scope_ids:
+        raw_rows = client.query(
+            """SELECT source_id, scope_id, effective_at, excerpt
+               FROM arbio_knowledge_chunks FINAL
+               WHERE org={org:String} AND revision={revision:String} AND scope_id IN {scopes:Array(String)}
+                 AND effective_at <= now() AND model={model:String} AND dimensions={dimensions:UInt16}
+               ORDER BY cosineDistance(embedding, {vector:Array(Float32)}) LIMIT 5""",
+            parameters=dict(
+                org=org,
+                revision=revision,
+                scopes=list(scope_ids),
+                model=settings.gemini_embedding_model,
+                dimensions=dims,
+                vector=vector,
+            ),
+        ).result_rows
+    else:
+        raw_rows = client.query(
+            """SELECT source_id, scope_id, effective_at, excerpt
+               FROM arbio_knowledge_chunks FINAL
+               WHERE org={org:String} AND revision={revision:String}
+                 AND effective_at <= now() AND model={model:String} AND dimensions={dimensions:UInt16}
+               ORDER BY cosineDistance(embedding, {vector:Array(Float32)}) LIMIT 5""",
+            parameters=dict(
+                org=org,
+                revision=revision,
+                model=settings.gemini_embedding_model,
+                dimensions=dims,
+                vector=vector,
+            ),
+        ).result_rows
     return [(sid, sc, _ensure_utc(at), exc) for sid, sc, at, exc in raw_rows]

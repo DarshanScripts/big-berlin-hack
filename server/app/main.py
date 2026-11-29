@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 import hmac
+import difflib
 import json
 import re
 from collections import deque
@@ -387,7 +388,7 @@ def list_cases(status: c.Status | None = None, ownerTeam: str | None = None,
 @app.get("/api/ops/cases/{case_id}", response_model=c.OpsCase, response_model_exclude_none=False)
 def get_ops_case(case_id: str, user=Depends(staff)):
     with transaction() as db:
-        return case_record(db, case_id, user)[1]
+        return outreach.include_outbound_email_text(db, case_record(db, case_id, user)[1])
 
 
 @app.get("/api/ops/cases/{case_id}/evidence/{evidence_id}/source")
@@ -447,12 +448,19 @@ async def get_case_proposals(
             if crow["phone"]:
                 channels.append("phone")
             if channels:
-                verified_contacts.append({"contactId": crow["id"], "channels": channels})
+                verified_contacts.append({"contactId": crow["id"], "channels": channels, "email": crow["email"], "phone": crow["phone"]})
         eq_rows = db.execute(
             "SELECT data FROM source_records WHERE org=? AND kind='equipment' AND unit=? LIMIT 10",
             (row["org"], row["unit"]),
         ).fetchall()
         equipment = [json.loads(r["data"]) for r in eq_rows]
+        pending_followups = {
+            json.loads(job["payload"]).get("purpose", "").strip().casefold()
+            for job in db.execute(
+                "SELECT payload FROM jobs WHERE case_id=? AND kind='followup' AND state IN ('queued','claimed')",
+                (case_id,),
+            )
+        }
     result = await asyncio.to_thread(
         propose_staff_actions,
         case_id=case_id,
@@ -467,6 +475,19 @@ async def get_case_proposals(
         force_refresh=force_refresh,
         instruction=body.instruction if body else None,
     )
+    def still_needed(proposal):
+        data = proposal.get("data", {})
+        if proposal["actionType"] == "schedule_followup":
+            return data.get("purpose", "").strip().casefold() not in pending_followups
+        if proposal["actionType"] == "update_work":
+            target = next((w for w in snap.get("workItems", []) if w["workId"] == data.get("workId")), None)
+            if target:
+                fields = ("status", "ownerTeam", "detail")
+                if all(key not in data or data[key] == target.get(key) for key in fields):
+                    return False
+        return True
+
+    result["proposals"] = [proposal for proposal in result["proposals"] if still_needed(proposal)]
     return c.CaseProposalsResponse.model_validate(result)
 
 
@@ -578,13 +599,20 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                 if data.dueAt.utcoffset() is None:
                     raise Problem(422, "due_at_invalid", "Supply a due time with a timezone.")
                 prev_status = work["status"]
+                prev_team = work["ownerTeam"]
                 changes = dict(status=data.status, ownerTeam=data.ownerTeam, dueAt=data.dueAt.isoformat())
                 if "detail" in data.model_fields_set:
                     changes["detail"] = data.detail
                 work.update(changes)
+                if data.status != "done" and data.ownerTeam != prev_team:
+                    unit_row = db.execute(
+                        "SELECT json_extract(data,'$.name') FROM source_records WHERE org=? AND kind='units' AND id=?",
+                        (row["org"], row["unit"]),
+                    ).fetchone()
+                    outreach.notify_team_for_work(db, item, work, "reassigned", unit_row[0] if unit_row else "")
                 if item["status"] != "closed":
                     item["status"] = "waiting" if data.status == "waiting" else "open"
-                if prev_status != "done" and data.status == "done":
+                if row["reservation"] and prev_status != "done" and data.status == "done":
                     has_confirm = db.execute("SELECT 1 FROM resolution WHERE case_id=?", (case_id,)).fetchone()
                     if not has_confirm:
                         confirm_due = (now() + timedelta(minutes=15)).isoformat()
@@ -628,6 +656,10 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                     deadlines.extend(row["due"] for row in followups if row["due"])
                     item["nextUpdateAt"] = min(deadlines, key=datetime.fromisoformat, default=None)
             elif isinstance(body, c.CreateWork):
+                if data.scope == "reservation" and not row["reservation"]:
+                    raise Problem(422, "reservation_missing", "This case has no guest reservation.")
+                if not row["reservation"]:
+                    item["status"] = "open"
                 if data.dueAt.utcoffset() is None:
                     raise Problem(422, "due_at_invalid", "Supply a due time with a timezone.")
                 scope_id = row["reservation"] if data.scope == "reservation" else row["unit"]
@@ -654,6 +686,11 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                 )
                 item["workItems"].append(new_work)
                 record_work_change(db, item, new_work, "created", user["id"])
+                unit_row = db.execute(
+                    "SELECT json_extract(data,'$.name') FROM source_records WHERE org=? AND kind='units' AND id=?",
+                    (row["org"], row["unit"]),
+                ).fetchone()
+                outreach.notify_team_for_work(db, item, new_work, "created", unit_row[0] if unit_row else "")
                 item["nextUpdateAt"] = data.dueAt.isoformat()
                 item["evidence"].append(dict(
                     evidenceId=f"ticket-{work_id[:10]}",
@@ -702,7 +739,13 @@ def action(case_id: str, body: c.Action, request: Request, user=Depends(staff)):
                        confirmed_at=excluded.confirmed_at, communication_id=NULL""",
                     (case_id, evidence["evidenceId"], evidence["effectiveAt"]),
                 )
-            if not isinstance(body, c.DeleteWork):
+            if not row["reservation"] and isinstance(body, (c.UpdateWork, c.DeleteWork)):
+                outstanding = [work for work in item["workItems"] if work["status"] != "done"]
+                item["status"] = ("waiting" if all(work["status"] == "waiting" for work in outstanding)
+                                  else "open") if outstanding else "closed"
+                item["nextUpdateAt"] = min((work["dueAt"] for work in outstanding),
+                                           key=datetime.fromisoformat, default=None)
+            elif not isinstance(body, c.DeleteWork):
                 outreach.apply_resolution(db, item)
             event_id = save_case(db, item, body.type)
             return dict(eventId=event_id, caseId=case_id, version=item["version"], communicationId=communication_id)
@@ -760,7 +803,7 @@ async def ops_live(request: Request, user=Depends(staff)):
         with transaction() as db:
             cases = db.execute(
                 """SELECT MAX(e.seq) FROM cases c JOIN events e ON e.case_id=c.id
-                   WHERE c.org=? AND e.type IN ('case.updated','work.changed','call.state','handoff.requested')""",
+                   WHERE c.org=? AND e.type IN ('case.updated','work.changed','call.state','handoff.requested','transcript.segment')""",
                 (user["org"],),
             ).fetchone()[0]
             unlinked = db.execute(
@@ -1091,6 +1134,13 @@ async def timeline_intel(body: TimelineIntelRequest, request: Request, user=Depe
                 (user["org"], row["unit"]),
             ).fetchall()
             equipment = [json.loads(r["data"]) for r in eq_rows]
+        pending_followups = {
+            json.loads(job["payload"]).get("purpose", "").strip().casefold()
+            for job in db.execute(
+                "SELECT payload FROM jobs WHERE case_id=? AND kind='followup' AND state IN ('queued','claimed')",
+                (case_id,),
+            )
+        }
     result = await asyncio.to_thread(
         synthesize_timeline_intelligence,
         scope_key=f"intel:{user['org']}:{body.scopeId}",
@@ -1136,18 +1186,60 @@ class CitationDocument(c.Payload):
 
 
 class AgentCitation(c.Payload):
+    state: str | None = None
     id: str
     sourceType: str
     label: str
     excerpt: str
     document: CitationDocument | None = None
+    occurredAt: str | None = None
 
 
 class ChatTicketDraft(c.Payload):
+    newUnitId: str | None = None
     caseId: str
     caseLabel: str
     caseVersion: int
     proposal: c.ProposedStaffAction
+
+
+class NewStaffCase(c.Payload):
+    requestId: c.Key
+    unitId: c.Key
+    ticket: c.NewWork
+
+
+@app.post("/api/ops/cases", response_model=c.OpsCase, status_code=201)
+def create_staff_case(body: NewStaffCase, request: Request, user=Depends(staff)):
+    same_origin(request)
+    if body.ticket.scope != "unit" or body.ticket.sharedIncidentId:
+        raise Problem(422, "invalid_scope", "A new case without a reservation starts with a unit ticket.")
+    with transaction(write=True) as db:
+        def create():
+            unit = db.execute(
+                "SELECT id FROM source_records WHERE org=? AND kind='units' AND id=?",
+                (user["org"], body.unitId),
+            ).fetchone()
+            if not unit:
+                raise Problem(404, "unit_missing", "Unit not found.")
+            case_id = new_id()
+            ticket = body.ticket.model_dump(mode="json", exclude={"sharedIncidentId"})
+            work = dict(**ticket, workId=new_id(), incidentId=case_id, scopeId=body.unitId, status="open")
+            item = dict(caseId=case_id, status="open", ownerTeam=user["team"], replyOwner="staff",
+                        version=1, nextUpdateAt=ticket["dueAt"], messages=[], attempts=[], evidence=[],
+                        workItems=[work], communications=[], activeCall=None, latestSuggestion=None)
+            unit_row = db.execute(
+                "SELECT json_extract(data,'$.name') FROM source_records WHERE org=? AND kind='units' AND id=?",
+                (user["org"], body.unitId),
+            ).fetchone()
+            outreach.notify_team_for_work(db, item, work, "created", unit_row[0] if unit_row else "")
+            db.execute("INSERT INTO cases VALUES (?,?,?,?,?,?)",
+                       (case_id, user["org"], "", body.unitId, "other", encode(item)))
+            append_event(db, case_id, "case.updated", {"reason": "staff_report", "version": 1})
+            record_work_change(db, item, work, "created", user["id"])
+            return item
+
+        return replay(db, user["id"], "staff-case", body, create)
 
 
 class AgentChatResponse(c.Payload):
@@ -1202,6 +1294,10 @@ async def start_staff_voice(body: StaffVoiceScope, request: Request, user=Depend
     if not bridge.has_room_api or not settings.voice_service_token:
         raise Problem(503, "voice_unavailable", "Staff voice is unavailable.")
     with transaction() as db:
+        ticket_units = {row["id"]: row["name"] for row in db.execute(
+            """SELECT id, json_extract(data, '$.name') AS name FROM source_records
+               WHERE org=? AND kind='units' ORDER BY id""", (user["org"],)
+        ) if row["name"]}
         if body.scopeType == "case":
             case_record(db, body.scopeId, user)
         elif body.scopeType == "situation" and not db.execute(
@@ -1267,7 +1363,9 @@ async def ops_agent_transcribe(request: Request, user=Depends(staff)):
             interim = text
 
     try:
-        await asyncio.wait_for(speech.run_stt_stream(queue, on_segment), timeout=20)
+        await asyncio.wait_for(
+            speech.run_stt_stream(queue, on_segment, language=settings.gradium_staff_language), timeout=20,
+        )
     except TimeoutError:
         raise Problem(503, "transcription_timeout", "Transcription timed out. Try a shorter recording.") from None
     text = " ".join(part for part in [*segments, interim] if part).strip()
@@ -1283,6 +1381,11 @@ async def ops_agent_chat(body: AgentChatRequest, request: Request, user=Depends(
 
 
 async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply: bool = False):
+    greeting = body.message.strip().casefold().rstrip("!?.")
+    if not body.attachments and greeting in {"hi", "hello", "hey", "hallo"}:
+        reply = "Hallo. Wie kann ich helfen?" if greeting == "hallo" else "Hi. How can I help?"
+        return AgentChatResponse(reply=reply, citations=[], source="rag_derived")
+
     attachments = []
     byte_count = 0
     for attachment in body.attachments:
@@ -1310,6 +1413,10 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
     ticket_cases: dict[str, dict] = {}
 
     with transaction() as db:
+        ticket_units = {row["id"]: row["name"] for row in db.execute(
+            """SELECT id, json_extract(data, '$.name') AS name FROM source_records
+               WHERE org=? AND kind='units' ORDER BY id""", (user["org"],)
+        ) if row["name"]}
         if body.scopeType == "case" and body.scopeId:
             row, snap = case_record(db, body.scopeId, user)
             scope_title = derive_case_title(snap.get("workItems", []), snap.get("messages", []))
@@ -1355,7 +1462,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                         "id": f"tr-{segment_id[:8]}",
                         "sourceType": "transcript",
                         "label": f"Call transcript ({sd.get('speaker', 'caller')})",
-                        "excerpt": sd["text"], "sourceText": transcript_text,
+                        "excerpt": sd["text"], "sourceText": transcript_text, "occurredAt": sd.get("occurredAt"),
                     })
             for ev in snap.get("evidence", [])[-10:]:
                 context_records.append({
@@ -1363,6 +1470,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                     "sourceType": ev["sourceType"],
                     "label": ev["sourceRecordId"],
                     "excerpt": ev["excerpt"],
+                    "occurredAt": ev.get("effectiveAt"),
                     "document": evidence_document(db, user["org"], ev, excerpt_limit=240),
                 })
             for msg in snap.get("messages", [])[-8:]:
@@ -1370,7 +1478,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                     "id": f"msg-{msg['messageId'][:8]}",
                     "sourceType": "message",
                     "label": "Guest" if msg["direction"] == "inbound" else "Support",
-                    "excerpt": msg["text"], "sourceText": msg["text"],
+                    "excerpt": msg["text"], "sourceText": msg["text"], "occurredAt": msg["occurredAt"],
                 })
             contact_rows = db.execute(
                 "SELECT id, email, phone FROM cases_contacts WHERE org=? AND reservation=?",
@@ -1397,16 +1505,55 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 scope_title = sdata["title"]
                 unit_ids = sdata.get("unitIds", [])
                 reservation_ids = sdata.get("reservations", [])
-        if body.scopeType == "global" or (body.scopeType == "situation" and (unit_ids or reservation_ids)):
+        if body.scopeType == "global" and not unit_ids:
+            utterance = " ".join([*(turn.text for turn in body.history[-4:] if turn.role == "employee"), body.message]).casefold()
+            tokens = re.findall(r"[\wäöüß]+", utterance)
+            ranked = []
+            for unit_id, name in ticket_units.items():
+                words = re.findall(r"[\wäöüß]+", name.casefold())
+                if not words:
+                    continue
+                score = sum(max((difflib.SequenceMatcher(None, word, token).ratio() for token in tokens), default=0)
+                            for word in words) / len(words)
+                if score >= 0.78:
+                    ranked.append((score, unit_id))
+            ranked.sort(reverse=True)
+            if ranked and (len(ranked) == 1 or ranked[0][0] - ranked[1][0] >= 0.08):
+                unit_ids = [ranked[0][1]]
+        if unit_ids:
+            reservation_rows = db.execute(
+                """SELECT id,data,effective_at FROM source_records
+                   WHERE org=? AND kind='reservation' AND unit IN (SELECT value FROM json_each(?))
+                   ORDER BY json_extract(data, '$.arrivalDate') DESC LIMIT 100""",
+                (user["org"], json.dumps(unit_ids)),
+            ).fetchall()
+            for record in reservation_rows:
+                reservation = json.loads(record["data"])
+                description = " · ".join(filter(None, [
+                    f"Unit: {reservation.get('listing')}" if reservation.get("listing") else None,
+                    f"Guest: {reservation.get('guestName')}" if reservation.get("guestName") else None,
+                    f"Arrival: {reservation.get('arrivalDate')}" if reservation.get("arrivalDate") else None,
+                    f"Departure: {reservation.get('departureDate')}" if reservation.get("departureDate") else None,
+                    f"Status: {reservation.get('lifecycleState')}" if reservation.get("lifecycleState") else None,
+                ]))
+                context_records.append({
+                    "id": f"reservation-{record['id']}", "sourceType": "reservation",
+                    "label": f"Stay · {reservation.get('listing') or record['id']}",
+                    "excerpt": description, "sourceText": description,
+                    "occurredAt": record["effective_at"],
+                })
+                if record["id"] not in reservation_ids:
+                    reservation_ids.append(record["id"])
+        if body.scopeType == "global" or (unit_ids or reservation_ids):
             rows = db.execute(
                 """SELECT c.id, c.snapshot, c.unit, json_extract(u.data, '$.name') AS unit_name
                    FROM cases c LEFT JOIN source_records u ON u.org=c.org AND u.kind='units' AND u.id=c.unit
                    WHERE c.org=? AND json_extract(c.snapshot, '$.ownerTeam')=?
                      AND (? OR c.unit IN (SELECT value FROM json_each(?))
                             OR c.reservation IN (SELECT value FROM json_each(?)))
-                   ORDER BY json_extract(c.snapshot, '$.updatedAt') DESC, c.id
-                   LIMIT 40""",
-                (user["org"], user["team"], body.scopeType == "global", json.dumps(unit_ids), json.dumps(reservation_ids)),
+                   ORDER BY json_extract(c.snapshot, '$.status')='closed', c.id""",
+                (user["org"], user["team"], body.scopeType == "global" and not unit_ids,
+                 json.dumps(unit_ids), json.dumps(reservation_ids)),
             ).fetchall()
             for row in rows:
                 snapshot = json.loads(row["snapshot"])
@@ -1414,32 +1561,35 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 ticket_cases[row["id"]] = {"label": f"{title} · {row['unit_name'] or row['unit']}", "snapshot": snapshot}
         if unit_ids:
             high_rows = db.execute(
-                """SELECT id, kind, data FROM source_records
+                """SELECT id, kind, data, effective_at FROM source_records
                    WHERE org=? AND (
-                     (unit IN (SELECT value FROM json_each(?)) AND kind IN ('conflict','repair','smart_lock','units'))
+                     (unit IN (SELECT value FROM json_each(?)) AND kind IN ('conflict','repair','smart_lock','units','cleaning'))
                      OR (kind='email' AND EXISTS (
                            SELECT 1 FROM json_each(json_extract(data,'$.unitIds')) e
                            WHERE e.value IN (SELECT value FROM json_each(?))
                      ))
-                   ) ORDER BY effective_at DESC LIMIT 20""",
+                   ) ORDER BY effective_at DESC""",
                 (user["org"], json.dumps(unit_ids), json.dumps(unit_ids)),
             ).fetchall()
             equip_rows = db.execute(
-                """SELECT id, kind, data FROM source_records
+                """SELECT id, kind, data, effective_at FROM source_records
                    WHERE org=? AND unit IN (SELECT value FROM json_each(?)) AND kind='equipment'
-                   LIMIT 25""",
+                   """,
                 (user["org"], json.dumps(unit_ids)),
             ).fetchall()
             for r in list(high_rows) + list(equip_rows):
                 d = json.loads(r["data"])
                 if r["kind"] == "email":
                     excerpt = d.get("body") or d.get("subject") or ""
-                    context_records.append({"id": f"email-{r['id']}", "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt, "sourceText": source_text(d)})
+                    context_records.append({"id": f"email-{r['id']}", "occurredAt": r["effective_at"], "sourceType": "gmail", "label": f"Gmail · {d.get('subject', '')[:32]}", "excerpt": excerpt, "sourceText": source_text(d)})
                 elif r["kind"] == "smart_lock":
                     excerpt = f"Lock {d.get('name')} ({d.get('provider')}): battery={d.get('batteryLevel')}%, state={d.get('lockState')}, status={d.get('status')}"
-                    context_records.append({"id": f"lock-{r['id']}", "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt, "sourceText": source_text(d)})
+                    context_records.append({"id": f"lock-{r['id']}", "occurredAt": r["effective_at"], "sourceType": "smart_lock", "label": d.get("name") or "Smart lock", "excerpt": excerpt, "sourceText": source_text(d)})
                 elif r["kind"] == "conflict":
-                    context_records.append({"id": r["id"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", ""), "sourceText": source_text(d)})
+                    context_records.append({"id": r["id"], "occurredAt": r["effective_at"], "sourceType": "conflict", "label": "Double booking conflict", "excerpt": d.get("summary", ""), "sourceText": source_text(d), "state": "critical"})
+                elif r["kind"] == "cleaning":
+                    excerpt = " · ".join(str(d[k]) for k in ("name", "status", "statusName", "notes", "scheduledAt") if d.get(k)) or "Cleaning record"
+                    context_records.append({"id": f"cleaning-{r['id']}", "occurredAt": r["effective_at"], "sourceType": "cleaning", "label": d.get("name") or "Cleaning", "excerpt": excerpt, "sourceText": source_text(d)})
                 elif r["kind"] == "units":
                     meta = ", ".join(filter(None, [
                         f"maxOccupancy={d.get('maxOccupancy')}" if d.get("maxOccupancy") is not None else None,
@@ -1452,7 +1602,110 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 else:
                     excerpt = " · ".join(str(d[k]) for k in ("name", "brand", "model", "status", "statusNote", "statusName", "notes", "description", "location") if d.get(k))
                     if excerpt:
-                        context_records.append({"id": f"{r['kind']}-{r['id']}", "sourceType": r["kind"], "label": d.get("name") or r["kind"], "excerpt": excerpt, "sourceText": source_text(d)})
+                        context_records.append({"id": f"{r['kind']}-{r['id']}", "occurredAt": r["effective_at"] if r["kind"] == "repair" else None, "sourceType": r["kind"], "label": d.get("name") or r["kind"], "excerpt": excerpt, "sourceText": source_text(d)})
+
+        from .situations import _load_situation_detail
+        target_sit_ids: list[str] = []
+        if body.scopeType == "situation" and body.scopeId:
+            target_sit_ids.append(body.scopeId)
+        elif unit_ids:
+            sit_rows = db.execute(
+                """SELECT id FROM source_records
+                   WHERE org=? AND kind='situation'
+                     AND EXISTS (
+                       SELECT 1 FROM json_each(json_extract(data,'$.unitIds')) e
+                       WHERE e.value IN (SELECT value FROM json_each(?))
+                     )
+                   ORDER BY id""",
+                (user["org"], json.dumps(unit_ids)),
+            ).fetchall()
+            target_sit_ids.extend(r["id"] for r in sit_rows)
+        seen_timeline_ids: set[str] = set()
+        for sid in target_sit_ids[:4]:
+            detail = _load_situation_detail(user["org"], sid, user["team"], include_unit_siblings=True)
+            if not detail:
+                continue
+            timeline_intel = synthesize_timeline_intelligence(
+                scope_key=f"unit-situation:{user['org']}:{sid}",
+                title=detail[1]["title"], events=detail[2], equipment=detail[3],
+                work_items=detail[5], active_call=detail[6], allow_llm=not detail[4],
+            )
+            for event in detail[2]:
+                tid = f"timeline-{event['id']}"
+                if tid in seen_timeline_ids:
+                    continue
+                seen_timeline_ids.add(tid)
+                timeline_state = timeline_intel.get("events", {}).get(event["id"], {}).get("state") or event.get("state")
+                context_records.append({
+                    "id": tid,
+                    "sourceType": event.get("channel") or event["kind"],
+                    "label": event["title"],
+                    "excerpt": event.get("detail", ""),
+                    "sourceText": event.get("detail", ""),
+                    "occurredAt": event["timestamp"],
+                    "state": timeline_state,
+                })
+        if body.scopeType == "global" and not unit_ids:
+            sit_rows = db.execute(
+                "SELECT id, data, effective_at FROM source_records WHERE org=? AND kind='situation' ORDER BY id",
+                (user["org"],),
+            ).fetchall()
+            for srow in sit_rows:
+                sd = json.loads(srow["data"])
+                u_names = ", ".join(ticket_units.get(uid, uid) for uid in sd.get("unitIds") or [])
+                excerpt = f"{srow['id']} · {sd.get('title')} ({u_names})"
+                context_records.append({
+                    "id": f"sit-{srow['id']}",
+                    "sourceType": "situation",
+                    "label": f"{srow['id']} · {sd.get('title')}",
+                    "excerpt": excerpt,
+                    "sourceText": source_text(sd),
+                    "occurredAt": srow["effective_at"],
+                })
+            global_alert_rows = db.execute(
+                """SELECT id, kind, unit, data, effective_at FROM source_records
+                   WHERE org=? AND kind IN ('conflict','repair','smart_lock')
+                   ORDER BY effective_at DESC LIMIT 40""",
+                (user["org"],),
+            ).fetchall()
+            for gr in global_alert_rows:
+                gd = json.loads(gr["data"])
+                u_label = ticket_units.get(gr["unit"] or "", gr["unit"] or "")
+                if gr["kind"] == "conflict":
+                    context_records.append({
+                        "id": gr["id"],
+                        "sourceType": "conflict",
+                        "label": f"Double booking · {u_label}" if u_label else "Double booking conflict",
+                        "excerpt": gd.get("summary", ""),
+                        "sourceText": source_text(gd),
+                        "occurredAt": gr["effective_at"],
+                        "state": "critical",
+                    })
+                elif gr["kind"] == "smart_lock":
+                    batt = gd.get("batteryLevel")
+                    if batt is not None and batt <= 20:
+                        context_records.append({
+                            "id": f"lock-{gr['id']}",
+                            "sourceType": "smart_lock",
+                            "label": f"Smart lock · {u_label or gd.get('name')}",
+                            "excerpt": f"Low battery lock {gd.get('name')}: {batt}% ({gd.get('status')})",
+                            "sourceText": source_text(gd),
+                            "occurredAt": gr["effective_at"],
+                            "state": "critical",
+                        })
+                elif gr["kind"] == "repair":
+                    status_str = str(gd.get("statusName") or gd.get("status") or "").lower()
+                    if not any(done_tok in status_str for done_tok in ("done", "closed", "completed", "resolved", "abgeschlossen")):
+                        snippet = " · ".join(str(gd[k]) for k in ("name", "statusName", "status", "statusNote", "description", "notes") if gd.get(k))
+                        context_records.append({
+                            "id": f"repair-{gr['id']}",
+                            "sourceType": "repair",
+                            "label": f"Repair · {u_label or gd.get('name')}",
+                            "excerpt": snippet[:240],
+                            "sourceText": source_text(gd),
+                            "occurredAt": gr["effective_at"],
+                            "state": "assigned",
+                        })
 
         scope_hierarchy = list(unit_ids)
         if unit_ids:
@@ -1517,7 +1770,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
 
         if q_tokens:
             extra_rows = db.execute(
-                "SELECT id, kind, data FROM source_records WHERE org=? AND kind IN ('email','repair','smart_lock','conflict','units') LIMIT 120",
+                "SELECT id, kind, data, effective_at FROM source_records WHERE org=? AND kind IN ('email','repair','smart_lock','conflict','units') LIMIT 120",
                 (user["org"],),
             ).fetchall()
             known_ids = {rec["id"] for rec in context_records}
@@ -1527,9 +1780,9 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 low_data = raw_data.lower()
                 hits = sum(1 for tok in q_tokens if tok in low_data)
                 if hits >= 2 or (hits >= 1 and len(q_tokens) == 1):
-                    scored_extra.append((hits, xr["id"], xr["kind"], raw_data))
+                    scored_extra.append((hits, xr["id"], xr["kind"], raw_data, xr["effective_at"]))
             scored_extra.sort(key=lambda item: -item[0])
-            for _hits, xid, xkind, raw_data in scored_extra[:5]:
+            for _hits, xid, xkind, raw_data, effective_at in scored_extra[:5]:
                 rec_id = f"org-{xkind}-{xid[:10]}"
                 if rec_id in known_ids:
                     continue
@@ -1538,6 +1791,7 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
                 snippet = xd.get("summary") or xd.get("notes") or xd.get("body") or source_text(xd)
                 context_records.append({
                     "id": rec_id,
+                    "occurredAt": effective_at if xkind in {"email", "repair"} else None,
                     "sourceType": "gmail" if xkind == "email" else xkind,
                     "label": f"{xkind} · {str(label)[:36]}",
                     "excerpt": str(snippet)[:240],
@@ -1546,29 +1800,31 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
 
         if reservation_ids:
             mrows = db.execute(
-                "SELECT id, data FROM source_records WHERE org=? AND kind='message' AND json_extract(data,'$.reservation') IN (SELECT value FROM json_each(?)) ORDER BY effective_at DESC LIMIT 8",
+                "SELECT id, data, effective_at FROM source_records WHERE org=? AND kind='message' AND json_extract(data,'$.reservation') IN (SELECT value FROM json_each(?)) ORDER BY effective_at DESC LIMIT 30",
                 (user["org"], json.dumps(reservation_ids)),
             ).fetchall()
             for r in mrows:
                 d = json.loads(r["data"])
                 if d.get("text"):
-                    context_records.append({"id": f"msg-{r['id']}", "sourceType": d.get("channel") or "message", "label": d.get("direction", "message"), "excerpt": d["text"], "sourceText": d["text"]})
+                    context_records.append({"id": f"msg-{r['id']}", "occurredAt": r["effective_at"], "sourceType": d.get("channel") or "message", "label": d.get("direction", "message"), "excerpt": d["text"], "sourceText": d["text"]})
 
     knowledge_hits: list[dict] = []
-    if use_ch and scope_hierarchy:
+    if use_ch:
         try:
             if embed_task is not None:
                 await embed_task
-            entries = await asyncio.to_thread(ch_search, user["org"], REVISION, scope_hierarchy, body.message)
+            entries = await asyncio.to_thread(ch_search, user["org"], REVISION, scope_hierarchy or None, body.message)
             for source_id, _scope_id, _at, excerpt in entries:
                 knowledge_hits.append({
                     "id": f"clickhouse-{source_id}",
                     "sourceType": "clickhouse",
                     "label": f"Knowledge · {source_id}",
                     "excerpt": relevant_passage(excerpt, q_tokens), "sourceText": excerpt,
+                    "occurredAt": _at.isoformat() if hasattr(_at, "isoformat") else None,
                 })
-        except Exception:
-            pass
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("ClickHouse knowledge retrieval failed: %s", type(exc).__name__)
     elif embed_task is not None:
         embed_task.cancel()
 
@@ -1579,6 +1835,8 @@ async def answer_staff_chat(body: AgentChatRequest, user: dict, *, stream_reply:
         knowledge_hits=knowledge_hits,
         work_items=work_items,
         ticket_cases=ticket_cases,
+        ticket_units=ticket_units,
+        scoped_units=unit_ids,
         history=[h.model_dump() for h in body.history],
     )
     if attachments:

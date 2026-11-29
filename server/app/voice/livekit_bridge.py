@@ -189,7 +189,7 @@ class LiveKitSipBridge:
 
     async def dispatch_staff_voice(self, room: str, participant: str, grant: str) -> None:
         await self._twirp("livekit.AgentDispatchService", "CreateDispatch", {
-            "agent_name": f"{settings.livekit_agent_name}-staff",
+            "agent_name": settings.livekit_staff_agent_name or f"{settings.livekit_agent_name}-staff",
             "room": room,
             "metadata": json.dumps({"mode": "staff-web", "participant": participant, "grant": grant}),
         }, room=room)

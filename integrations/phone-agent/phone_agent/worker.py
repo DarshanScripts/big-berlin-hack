@@ -674,8 +674,10 @@ class StaffWebAgent(Agent):
             if partial:
                 await self.send_turn({**turn, "text": partial, "final": True})
             raise
-        except Exception:
-            log.warning("Staff voice retrieval failed.")
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            log.warning("Staff voice retrieval failed: %s (HTTP %s)", type(exc).__name__,
+                        getattr(response, "status_code", "unavailable"))
             result = {"reply": "The case lookup is unavailable.", "citations": [], "source": "rag_derived"}
         reply = result.get("reply") or "No matching record."
         await self.send_turn({**turn, "text": reply, "final": True, "answer": result})
@@ -698,7 +700,9 @@ def create_server(settings: AgentSettings, *, staff_web: bool = False) -> AgentS
         api_secret=settings.livekit_api_secret.get_secret_value(),
     )
     server.setup_fnc = prewarm
-    agent_name = f"{settings.livekit_agent_name}-staff" if staff_web else settings.livekit_agent_name
+    agent_name = settings.livekit_agent_name
+    if staff_web:
+        agent_name = settings.livekit_staff_agent_name or f"{agent_name}-staff"
     server.rtc_session(entrypoint, agent_name=agent_name)
     return server
 
@@ -734,7 +738,10 @@ async def entrypoint(ctx: JobContext) -> None:
     effort = raw_effort if raw_effort in {"none", "minimal", "low", "medium", "high"} else "none"
     session = AgentSession(
         vad=ctx.proc.userdata["vad"],
-        stt=gradium.STT(api_key=gradium_key, language=settings.gradium_language),
+        stt=gradium.STT(
+            api_key=gradium_key,
+            language=settings.gradium_staff_language if is_staff_web else settings.gradium_language,
+        ),
         llm=openai.LLM(
             model=settings.gemini_model,
             api_key=settings.google_api_key.get_secret_value(),
@@ -829,7 +836,7 @@ async def entrypoint(ctx: JobContext) -> None:
         started_track_sids.add(sid)
 
         async def _run_staff_stt() -> None:
-            staff_stt = gradium.STT(api_key=gradium_key, language=settings.gradium_language)
+            staff_stt = gradium.STT(api_key=gradium_key, language=settings.gradium_staff_language)
             stt_stream = staff_stt.stream()
             audio_stream = rtc.AudioStream(track, sample_rate=24000, num_channels=1)
 

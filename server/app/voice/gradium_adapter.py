@@ -51,6 +51,8 @@ class GradiumSpeechAdapter:
         self,
         audio_queue: asyncio.Queue[bytes | None],
         on_segment: Callable[[str, bool], Awaitable[None]],
+        *,
+        language: str | None = None,
     ) -> None:
         if not self.is_configured:
             while True:
@@ -64,7 +66,7 @@ class GradiumSpeechAdapter:
             async with client.stt_realtime(
                 model_name="default",
                 input_format="pcm_16000",
-                json_config={"language": settings.gradium_language or "en"},
+                json_config={"language": language or settings.gradium_language or "en"},
             ) as stream:
                 segments: asyncio.Queue[tuple[str, bool] | None] = asyncio.Queue()
 
