@@ -133,7 +133,7 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
         $Browsers[0]
     }
 
-    $StaffUrl = "$WebUrl/ops"
+    $StaffUrl = "$WebUrl/"
     $GuestUrl = "$WebUrl/"
 
     if ($RunMode -eq "live") {
@@ -154,7 +154,7 @@ function Open-SessionBrowsers([string]$RunMode, [string]$PyExe) {
     Start-Process -FilePath $Browser.Path -ArgumentList @("--start-maximized", "--new-window", $StaffUrl) -WindowStyle Maximized | Out-Null
     Start-Sleep -Milliseconds 350
     Start-Process -FilePath $Browser.Path -ArgumentList @($Browser.Incognito, "--start-maximized", "--new-window", $GuestUrl) -WindowStyle Maximized | Out-Null
-    Write-Output "Auto-signed in & opened Staff (/ops) in $($Browser.Name) and Guest (/) in $($Browser.Name) Incognito."
+    Write-Output "Opened home in $($Browser.Name) and the guest session in $($Browser.Name) Incognito."
 }
 
 if ($Operation -eq "stop") {
@@ -269,6 +269,6 @@ if ($Mode -eq "live") {
 Start-ServiceProc "web" (Join-Path $Root "web") "node" $ViteArgs "$WebUrl/"
 
 Set-Content -Path $ModeFile -Value $Mode
-Write-Output "Running in $Mode mode. Guest: $WebUrl/   Staff: $WebUrl/ops"
+Write-Output "Running in $Mode mode. Home: $WebUrl/"
 Write-Output "Logs: $Runtime"
 Open-SessionBrowsers $Mode $PyExe

@@ -621,6 +621,7 @@ export function Enrollment() {
 		return {
 			token: params.get('token') ?? '',
 			destination: (params.get('role') === 'staff' ? 'staff' : 'guest') as 'guest' | 'staff',
+			staffPath: params.get('home') === '1' ? '/' : '/ops',
 			auto: params.get('auto') === '1',
 		}
 	})
@@ -640,7 +641,7 @@ export function Enrollment() {
 		}).then(response => {
 			if (response.status !== 204) throw new Error('This enrollment link could not be used.')
 			sessionStorage.removeItem('arbioRecentCase')
-			location.replace(initialParams.destination === 'staff' ? '/ops' : '/help')
+			location.replace(initialParams.destination === 'staff' ? initialParams.staffPath : '/help')
 		}).catch(cause => {
 			setError(errorText(cause))
 			setBusy(false)
@@ -661,7 +662,7 @@ export function Enrollment() {
 				})
 				if (response.status !== 204) throw new Error('This enrollment link could not be used.')
 				sessionStorage.removeItem('arbioRecentCase')
-				location.replace(destination === 'staff' ? '/ops' : '/help')
+				location.replace(destination === 'staff' ? initialParams.staffPath : '/help')
 			} catch (cause) { setError(errorText(cause)); setBusy(false) }
 		}}>
 			<label>Enrollment token<input type="password" value={token} onChange={event => setToken(event.target.value)} required /></label>

@@ -2,6 +2,12 @@ import { expect, test } from '@playwright/test'
 
 test.use({ viewport: { width: 1280, height: 900 } })
 
+test('staff launcher opens the home page after enrollment', async ({ page }) => {
+	await page.goto('/enroll?token=fixture-staff&role=staff&auto=1&home=1')
+	await expect(page).toHaveURL('/')
+	await expect(page.getByRole('link', { name: 'Get Started' })).toBeVisible()
+})
+
 test('S01 pending offer, takeover, private assist and open repair', async ({ page }) => {
 	const errors: string[] = []
 	page.on('pageerror', error => errors.push(error.message))

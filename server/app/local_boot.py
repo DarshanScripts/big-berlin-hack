@@ -79,7 +79,7 @@ def issue_links() -> dict[str, str]:
     staff_link = enroll.issue("staff", org=org, team="Guest Communication", phone=phone or None)
     guest_link = enroll.issue("guest", reservation=resv)
     return {
-        "staff": f"{staff_link}&role=staff&auto=1",
+        "staff": f"{staff_link}&role=staff&auto=1&home=1",
         "guest": f"{guest_link}&role=guest&auto=1",
     }
 

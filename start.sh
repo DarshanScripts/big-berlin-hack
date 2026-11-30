@@ -192,7 +192,7 @@ open_session_browsers() {
 	local guest_name="${found_names[$guest_idx]}"
 	local guest_priv="${found_private[$guest_idx]}"
 
-	local staff_url="$web_url/ops" guest_url="$web_url/" raw_json parsed_staff parsed_guest
+	local staff_url="$web_url/" guest_url="$web_url/" raw_json parsed_staff parsed_guest
 	if [[ "$run_mode" == live ]]; then
 		raw_json="$(cd "$root/server" && APP_ORIGIN="${APP_ORIGIN:-$web_url}" .venv/bin/python -m app.local_boot issue-links 2>/dev/null || true)"
 		if [[ -n "$raw_json" ]]; then
@@ -216,7 +216,7 @@ except Exception:
 	(exec 9>&-; exec setsid "$staff_bin" --new-window "$staff_url") </dev/null >/dev/null 2>&1 &
 	sleep .3
 	(exec 9>&-; exec setsid "$guest_bin" "$guest_priv" --new-window "$guest_url") </dev/null >/dev/null 2>&1 &
-	printf 'Opened Staff (/ops) in %s and Guest (/) in %s private window.\n' "$staff_name" "$guest_name"
+	printf 'Opened home in %s and the guest session in %s private window.\n' "$staff_name" "$guest_name"
 }
 
 if [[ "$operation" == stop ]]; then
@@ -359,5 +359,5 @@ else
 fi
 start_service web "$root/web" "$web_url/" node node_modules/vite/bin/vite.js "${vite_args[@]}"
 printf '%s\n' "$mode" >"$runtime/mode"
-printf 'Running in %s mode. Guest: %s/   Staff: %s/ops\nLogs: %s\n' "$mode" "$web_url" "$web_url" "$runtime"
+printf 'Running in %s mode. Home: %s/\nLogs: %s\n' "$mode" "$web_url" "$runtime"
 open_session_browsers "$mode"
