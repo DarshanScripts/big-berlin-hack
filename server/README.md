@@ -48,6 +48,8 @@ Use the [root environment template](../.env.example) to configure providers in a
 
 For a real transfer, include `--phone` in the staff enrollment command. From `server/`, use `uv run --locked python -m app.contacts RESERVATION guest --email ADDRESS` to register a controlled guest inbox. Give each approved contractor a distinct contact ID. The import grants no outreach permission to contacts in the source data. [Contact command](app/contacts.py)
 
+For automatic ticket notifications, register the team's email on the reservation under `it-staff`, `room-staff`, or `finance-staff`.
+
 ### Verify email delivery and replies
 
 1. Point Resend to the public HTTPS `/webhooks/resend` endpoint. Subscribe to `email.delivered`, `email.bounced`, `email.failed`, and `email.received`.

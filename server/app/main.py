@@ -1183,13 +1183,6 @@ async def timeline_intel(body: TimelineIntelRequest, request: Request, user=Depe
                 (user["org"], row["unit"]),
             ).fetchall()
             equipment = [json.loads(r["data"]) for r in eq_rows]
-        pending_followups = {
-            json.loads(job["payload"]).get("purpose", "").strip().casefold()
-            for job in db.execute(
-                "SELECT payload FROM jobs WHERE case_id=? AND kind='followup' AND state IN ('queued','claimed')",
-                (case_id,),
-            )
-        }
     result = await asyncio.to_thread(
         synthesize_timeline_intelligence,
         scope_key=f"intel:{user['org']}:{body.scopeId}",

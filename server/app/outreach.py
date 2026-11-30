@@ -9,15 +9,14 @@ import httpx
 
 from .store import Problem, append_event, encode, new_id, now, settings, transaction
 
-TEAM_CONTACTS = {
-    "IT STAFF": ("it-staff", "adityaladwa11@gmail.com"),
-    "ROOM STAFF": ("room-staff", "darshannolkha123@gmail.com"),
-    "FINANCE STAFF": ("finance-staff", "adityaladawa09@gmail.com"),
+TEAM_CONTACT_IDS = {
+    "IT STAFF": "it-staff",
+    "ROOM STAFF": "room-staff",
+    "FINANCE STAFF": "finance-staff",
 }
-TEAM_BY_CONTACT_ID = {cid: (team, addr) for team, (cid, addr) in TEAM_CONTACTS.items()}
 
 
-def resolve_team_contact(owner_team: str | None, work_kind: str = "") -> tuple[str, str, str]:
+def resolve_team_contact(owner_team: str | None, work_kind: str = "") -> tuple[str, str]:
     blob = f"{owner_team or ''} {work_kind or ''}".lower()
     if any(tok in blob for tok in ("it staff", "wifi", "wi-fi", "internet", "router", "smart lock", "lock", "network", "tech", "tv")):
         team = "IT STAFF"
@@ -25,14 +24,22 @@ def resolve_team_contact(owner_team: str | None, work_kind: str = "") -> tuple[s
         team = "FINANCE STAFF"
     else:
         team = "ROOM STAFF"
-    cid, addr = TEAM_CONTACTS[team]
-    return team, cid, addr
+    return team, TEAM_CONTACT_IDS[team]
 
 
 def notify_team_for_work(db, item: dict, work: dict, operation: str, unit_name: str = "") -> None:
     if not configured():
         return
-    team, contact_id, addr = resolve_team_contact(work.get("ownerTeam"), work.get("kind", ""))
+    team, contact_id = resolve_team_contact(work.get("ownerTeam"), work.get("kind", ""))
+    contact = db.execute(
+        """SELECT contact.email FROM cases AS support_case
+           JOIN cases_contacts AS contact ON contact.org=support_case.org AND contact.reservation=support_case.reservation
+           WHERE support_case.id=? AND contact.id=?""",
+        (item["caseId"], contact_id),
+    ).fetchone()
+    addr = email_address(contact["email"]) if contact else None
+    if not addr:
+        return
     comm_id = new_id()
     at = now().isoformat()
     unit_label = unit_name or work.get("scopeId") or "Unit"
@@ -69,7 +76,6 @@ def notify_team_for_work(db, item: dict, work: dict, operation: str, unit_name: 
                 "communicationId": comm_id,
                 "contactId": contact_id,
                 "teamName": team,
-                "toEmail": addr,
                 "subject": subject,
                 "message": message,
             }),
@@ -110,16 +116,13 @@ def include_outbound_email_text(db, item):
         payload, kind = entry
         communication["text"] = payload["message"]
         cid = payload.get("contactId")
-        team_meta = TEAM_BY_CONTACT_ID.get(cid)
-        communication["recipient"] = "Guest" if cid == "guest" else (payload.get("teamName") or (team_meta[0] if team_meta else cid))
+        communication["recipient"] = "Guest" if cid == "guest" else (payload.get("teamName") or cid)
         communication["providerId"] = payload.get("providerId")
         contact = db.execute(
             "SELECT email,phone FROM cases_contacts WHERE org=? AND reservation=? AND id=?",
             (case_row["org"], case_row["reservation"], cid),
         ).fetchone() if case_row else None
         address = contact["email" if kind == "outbound_email" else "phone"] if contact else None
-        if not address and kind == "outbound_email":
-            address = payload.get("toEmail") or (team_meta[1] if team_meta else None)
         if address:
             communication["recipientAddress"] = address
     if not messages:
@@ -197,9 +200,7 @@ def claim():
         cid = job["payload"]["contactId"]
         contact = db.execute("SELECT email FROM cases_contacts WHERE org=? AND reservation=? AND id=?",
                              (case["org"], case["reservation"], cid)).fetchone() if case else None
-        fallback_email = job["payload"].get("toEmail") or (TEAM_BY_CONTACT_ID[cid][1] if cid in TEAM_BY_CONTACT_ID else None)
-        raw_email = (contact["email"] if contact and contact["email"] else fallback_email)
-        job["email"] = email_address(raw_email) if raw_email else None
+        job["email"] = email_address(contact["email"]) if contact else None
         return job
 
 
