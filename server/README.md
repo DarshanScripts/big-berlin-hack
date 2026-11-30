@@ -1,33 +1,64 @@
 # Arbio case service
 
-The case service owns enrollment, case state, evidence, work, communications and the staff event stream. It imports the challenge snapshot at `a7b21339410208ae14a84d1667c0942bbfe449f5`. Arbio describes the dataset as synthetic. The staff overview groups imported situations by issue type and links to their timestamped reservations, conversations, and repairs.
+The FastAPI service manages enrollment, cases, work, outreach, and the staff event stream. SQLite stores case state and the imported Arbio dataset. The app uses ClickHouse for evidence retrieval when configured.
 
-## Local run
+## Run locally
 
-The local launcher uses `http://127.0.0.1:5173` as the browser origin. Set `APP_ORIGIN` in the shell when starting behind a different origin. See `.env.example` for provider settings. Use separate credentials and a separate database for deployment. From the repository root:
+Install Git, Node.js 22.12 or later with npm, Python 3.12, and uv. Clone the synthetic challenge dataset into `var/arbio-pack` once. If the clone already exists, start with the checkout command. Run from the repository root, then leave the API running in that terminal.
 
 ```sh
-mkdir -p var
-test -d var/arbio-pack/.git || git clone https://github.com/Namainchick/arbio-bbh-2026.git var/arbio-pack
+git clone https://github.com/Namainchick/arbio-bbh-2026.git var/arbio-pack
 git -C var/arbio-pack checkout --detach a7b21339410208ae14a84d1667c0942bbfe449f5
-(cd server && uv sync --locked && uv run python -m app.import_pack)
-./restart.sh --live
+cd server
+uv sync --locked
+uv run --locked python -m app.import_pack
+uv run --locked uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Issue separate enrollment links for guest and staff. Open links in separate browser profiles because the session cookie is shared on one origin. Select **Support desk** during staff enrollment. Guests open `/help`. Staff open `/map` for the portfolio and incoming calls, `/situations/:id` for a situation timeline, or `/ops/queue` for cases and handoffs. The staff overview at `/ops` lists the 14 imported scenarios and active cases.
+In a second terminal, start the web app from the repository root.
 
 ```sh
-(cd server && APP_ORIGIN=http://127.0.0.1:5173 uv run python -m app.enroll guest --reservation rsv-3eeb36b503f1)
-(cd server && APP_ORIGIN=http://127.0.0.1:5173 uv run python -m app.enroll staff --org 7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f)
+npm --prefix web ci
+npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Add `--phone` when issuing staff enrollment for a real transfer. Use `python -m app.contacts RESERVATION guest --email ADDRESS` to register a team-controlled guest email for outreach. Use a distinct contact ID for each approved contractor. The importer never registers addresses or phone numbers from the source pack as outreach destinations.
+In a third terminal, issue guest and staff links for the imported dataset. Open the links in separate browser profiles because both roles use a cookie on the same origin. Keep the generated links private.
 
-The import stores sanitized operational records in SQLite. The opt-in `python -m app.import_pack --clickhouse` also writes revision-keyed history to the configured ClickHouse database and generates Gemini embeddings when configured. Run against a database designated for this project. The scenario plot and historical timelines read the SQLite snapshot. The voice evidence endpoint uses scoped ClickHouse search when available and falls back to case evidence otherwise.
+```sh
+cd server
+uv run --locked python -m app.enroll guest --reservation rsv-3eeb36b503f1
+uv run --locked python -m app.enroll staff --org 7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f
+```
+
+Guests open `/help`. Staff open `/map` for the portfolio and incoming calls, `/situations/:id` for a situation timeline, or `/ops/queue` for cases and handoffs. The staff overview at `/ops` lists imported scenarios. If you run the web app on a different origin, set `APP_ORIGIN` for the API and enrollment commands to that origin.
+
+The repository also has managed launchers. From the root, use `start.cmd --live` on Windows or `./start.sh --live` on Linux. Use the corresponding `stop` script to stop the managed processes. Logs are in `var/arbio-local/`. Windows live mode can start ngrok and update Vonage webhooks when configured.
+
+## Data and provider configuration
+
+Use the [root environment template](../.env.example) to configure providers in a repository-root `.env`. Keep credentials and private keys outside Git. Use a dedicated database and team-controlled contacts for provider tests.
+
+| Component | Role and configuration |
+| --- | --- |
+| SQLite | The import writes sanitized records to SQLite. By default, `DATABASE_PATH` points to `var/cases.sqlite3`. SQLite also stores cases, work, outreach state, and audit events. |
+| ClickHouse | Set `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_DATABASE`, `CLICKHOUSE_USER`, and `CLICKHOUSE_PASSWORD`. From `server/`, run `uv run --locked python -m app.import_pack --clickhouse` to publish revisioned records to ClickHouse. The overview and scenario timelines read SQLite. Voice evidence falls back to case evidence when scoped search is unavailable. |
+| Gemini | Set `GOOGLE_API_KEY` and the model variables in the template for model-backed replies, summaries, and suggestions. Set `GEMINI_EMBEDDING_MODEL` before publishing if you want the importer to create searchable embeddings. |
+| Vonage and Gradium | Use a voice-capable number linked to its Voice application. Set Vonage credentials, the private key path, and the webhook signature secret. Set `GRADIUM_API_KEY` for speech on the direct voice route. Configure signed POST callbacks at `/webhooks/vonage/answer` and `/webhooks/vonage/events` on your public HTTPS base URL. The optional SIP route has its own [phone worker setup](../integrations/phone-agent/handoff.md). |
+| Resend | Set the sending key in `RESEND_API_KEY`. Set `RESEND_RECEIVING_API_KEY` to a full-access key for reply retrieval. When empty, retrieval uses the sending key. Set `EMAIL_FROM` and `EMAIL_REPLY_DOMAIN` to your verified sender and receiving domain. |
+
+For a real transfer, include `--phone` in the staff enrollment command. From `server/`, use `uv run --locked python -m app.contacts RESERVATION guest --email ADDRESS` to register a controlled guest inbox. Give each approved contractor a distinct contact ID. The import grants no outreach permission to contacts in the source data. [Contact command](app/contacts.py)
+
+### Verify email delivery and replies
+
+1. Point Resend to the public HTTPS `/webhooks/resend` endpoint. Subscribe to `email.delivered`, `email.bounced`, `email.failed`, and `email.received`.
+2. Set `RESEND_WEBHOOK_SECRET` to the signing secret. Update the callback URL whenever the public endpoint changes.
+3. Send an update to a team-controlled inbox. Check that the case records delivery. Reply from that inbox and check that the reply appears in the conversation.
+
+To close a case through the portal, finish all blocking work, record a `guest_confirmation` observation, then send a guest update. If you close by email, the case waits for confirmed delivery.
 
 ## Shared voice contract
 
-Share a strong `VOICE_SERVICE_TOKEN` with the teammate over an approved secret channel. Voice requests use `Authorization: Bearer <token>`. The browser never receives this token. FastAPI serves OpenAPI at `/openapi.json` and a browser view at `/docs`. See `examples/` for scrubbed payloads.
+Voice services use `Authorization: Bearer <token>` with the server-side `VOICE_SERVICE_TOKEN`. FastAPI provides an interactive reference and a machine-readable contract. [API reference](http://127.0.0.1:8000/docs) · [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) · [Sample payloads](examples/)
 
 | Voice operation | Endpoint |
 | --- | --- |
@@ -43,6 +74,15 @@ Share a strong `VOICE_SERVICE_TOKEN` with the teammate over an approved secret c
 | Publish outbound phone progress | `POST /api/internal/voice/jobs/{jobId}/progress`, body `{orgId,requestId,status,providerId?}` |
 | Finish a claimed job | `POST /api/internal/voice/jobs/{jobId}/finish`, body `{status}` where status is `done`, `failed`, or `needs_review` |
 
-Use a stable event ID for persisted events. Interim transcript segments omit the resumable event ID and are held only in memory. Publish new state with the call version returned by the accept or pause job. On restart, reconcile any previously claimed phone job against the provider before retrying a call.
+Use a stable event ID for persisted events. Interim transcripts stay in memory and omit the resumable event ID. Publish call state with the version returned by the accept or pause operation. After a restart, reconcile claimed phone jobs against the provider before retrying them.
 
-For local closure, staff record a `guest_confirmation` observation, finish all blocking work, then send the guest a portal update. Email closure also requires verified delivery. Point the Resend webhook at `POST /webhooks/resend` and subscribe to delivery, bounce, failure, and receive events. Provider tests require team-controlled contacts, a live voice service, trusted callbacks and configured ClickHouse and Resend accounts.
+## Checks
+
+Clone the pinned dataset as described above, then run from the repository root.
+
+```sh
+cd server
+uv run --locked pytest -q
+```
+
+[API tests](tests/) · [Web app guide](../web/README.md) · [Project overview](../README.md)

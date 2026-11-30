@@ -206,14 +206,3 @@ def build_case_context(
         "recentAlerts": recent_alerts[:3],
         "openWork": open_work[:4],
     }
-
-
-def build_spoken_whisper_brief(ctx: dict[str, Any]) -> str:
-    who = ctx.get("guestName") or "Verified guest"
-    place = ctx.get("unitName") or ctx.get("listingName") or "the apartment"
-    stay = ""
-    if ctx.get("arrivalDate") and ctx.get("departureDate"):
-        stay = f", stay {ctx['arrivalDate']} to {ctx['departureDate']}"
-    problem = _clean(ctx.get("problemSummary") or "needs support", 150)
-    work_note = f" Open work: {ctx['openWork'][0]}." if ctx.get("openWork") else ""
-    return _clean(f"Guest {who} in {place}{stay}. Issue: {problem}.{work_note}", 260)

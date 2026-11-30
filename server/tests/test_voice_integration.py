@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import secrets
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -19,7 +20,7 @@ ORG = "7f3c2a10-5b8e-4c61-9d2f-0a1b2c3d4e5f"
 S01 = "rsv-3eeb36b503f1"
 S09 = "rsv-c3c3c18f9dec"
 BROWSER = {"origin": "http://127.0.0.1:5173"}
-VONAGE_SECRET = "test-vonage-webhook-signature-secret-32bytes"
+VONAGE_SECRET = secrets.token_hex(24)
 
 
 def _sign_vonage(raw: bytes) -> str:
@@ -154,10 +155,9 @@ def test_s01_two_phone_handoff_via_shared_voice_contract(live_env) -> None:
             staff_token = voice_service.sessions[call_id].staff_leg_token
             assert staff_token is not None
 
-            # Staff presses 1 on second phone -> connects staff WS, clears guest buffer, bridges PCM
-            s_body = json.dumps({"uuid": "staff-s01-1", "dtmf": {"digits": "1"}}).encode()
+            s_body = json.dumps({"uuid": voice_service.sessions[call_id].staff_leg_uuid}).encode()
             r_s = hook.post(
-                f"/webhooks/vonage/input/{staff_token}?step=staff_accept",
+                f"/webhooks/vonage/staff-answer/{staff_token}",
                 content=s_body,
                 headers={"Authorization": _sign_vonage(s_body), "Content-Type": "application/json"},
             )

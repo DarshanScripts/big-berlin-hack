@@ -1,6 +1,7 @@
 import argparse
 import json
 import re
+import shutil
 import subprocess
 from collections import Counter, defaultdict
 from datetime import datetime
@@ -92,11 +93,12 @@ def _resolve_email_units(email_row: dict, units: dict, properties: dict) -> list
 
 
 def read_pack(path):
-    revision = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
+    git_bin = shutil.which("git") or "git"
+    revision = subprocess.check_output([git_bin, "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
     if revision != REVISION:
         raise ValueError(f"Expected Arbio pack {REVISION}, found {revision}.")
     changed = subprocess.check_output(
-        ["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"], text=True
+        [git_bin, "-C", str(path), "status", "--porcelain", "--untracked-files=no"], text=True
     )
     if changed.strip():
         raise ValueError("Restore the pinned Arbio data files before importing.")

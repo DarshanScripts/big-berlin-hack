@@ -3,7 +3,6 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
-from app.case_context import build_spoken_whisper_brief
 from app.contacts import register
 from app.enroll import issue
 from app.import_pack import import_pack
@@ -103,10 +102,6 @@ def test_handoff_calls_and_case_context_include_guest_unit_stay_and_already_cove
         assert any("Guest already reported" in line for line in ctx["alreadyCovered"])
         assert any("AI assistant already replied" in line for line in ctx["alreadyCovered"])
 
-        whisper = build_spoken_whisper_brief(ctx)
-        assert ctx["guestName"] in whisper
-        assert ctx["unitName"] in whisper
-        assert "2026-11-26" in whisper
 
         direct = staff.get(f"/api/ops/cases/{case_id}/context")
         assert direct.status_code == 200

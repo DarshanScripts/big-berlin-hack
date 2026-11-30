@@ -1,38 +1,43 @@
 # Arbio support web
 
-This is the React, TypeScript, and Vite scaffold for guest support and the staff workspace. Run the web app from the repository root.
+The React and TypeScript app contains the guest portal and the staff workspace. Vite runs the development server, and Zod validates API responses.
+
+## Run with fixtures
+
+Use Node.js 22.12 or later with npm. Run these commands from the repository root.
 
 ```sh
 npm --prefix web ci
-npm --prefix web run dev
+npm --prefix web run dev -- --mode fixtures --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-From the repository root, run `./start.sh --fixtures` for demo data or `./start.sh --live` for FastAPI and the web app. On Windows, use `.\start.cmd` with the same flags. The matching `stop` and `restart` scripts manage the local processes. Logs are under `var/arbio-local/`.
+Open the home page at `/`, guest support at `/help`, or the Portfolio Map at `/map`. The fixtures store cases in memory and reset when Vite restarts. The fixture phone number is fictional.
 
-The development server proxies same origin `/api` requests to FastAPI at `127.0.0.1:8000`. In production, serve `web/dist` with an HTML fallback for app routes. Route `/api` to FastAPI and keep SSE streaming enabled. The browser uses session cookies.
+- **Guest resolution.** Report an internet issue, then reply that the internet works again. The case shows the confirmation and closing update.
+- **Staff handoff.** Open **Case queue & handoffs**, select the heating case, and accept the offer with live assistance enabled. Inspect the caption and private suggestion. Pause assistance and mark the unfinished repair **Waiting**.
+- **Portfolio Map.** Accept the fixture handoff at `/map` to see Client and Staff captions and a cited private suggestion in the right panel. The map fixture starts with an empty property portfolio. Live mode shows the imported records.
 
-The home page opens at `/`. Guest support is at `/help`. Staff can open the Portfolio Map at `/map`, situation timelines at `/situations/:id`, and the case queue at `/ops/queue`. Open an issued link at `/enroll?token=…` to enroll as a guest or staff member.
+## Connect to the case API
 
-## Fixture walkthroughs
+Start FastAPI and issue separate guest and staff enrollment links. Open the links in separate browser profiles because both roles use a session cookie on the same origin. The case service guide covers the dataset and launcher commands. [Live setup](../server/README.md#run-locally)
 
-Run `npm --prefix web run dev -- --mode fixtures` to use the local API fixtures. This mode stores cases in memory and resets them when Vite restarts. The sample phone code uses a reserved fictional number.
+Vite proxies `/api` to `http://127.0.0.1:8000`. Set `ARBIO_API_URL` in the Vite process environment to change the target. In live mode, `/ops` lists imported scenarios and `/ops/queue` lists active cases.
 
-- S09. From Get Help, report an Internet and Wi-Fi issue, then send “Internet is working again.” The case records confirmation and shows a closing update.
-- S01. In the staff queue, open Heating repair. Enable live assistance, accept the offer, and wait for the final caption and cited suggestion. Pause Assist, record the technician finding, then move the heating repair to Waiting. The case stays Open.
-- Portfolio Map. Open `/map` and accept the fixture handoff to see Client and Staff captions and a cited private suggestion in the right panel. The map fixture starts with an empty property portfolio. Live mode shows the imported records.
+Use the voice orb on a situation page to start staff voice chat. Wait for **Listening** before speaking. The dedicated browser worker logs to `var/arbio-local/staff-worker.log`.
+
+For a deployment, serve `web/dist` with an HTML fallback for app routes. Route `/api` to FastAPI on the same origin and keep server-sent events streaming.
+
+## Checks
+
+Run from the repository root. Before running Playwright, stop any Vite server for this checkout. Playwright starts its own fixture server on port 4173 by default.
 
 ```sh
-npm --prefix web run test
+npm --prefix web run lint
+npm --prefix web test
 npm --prefix web run build
 cd web
 npx playwright install chromium
 npm run e2e
 ```
 
-## Backend handoff
-
-Use the [case service runbook](../server/README.md) for dataset import, enrollment, and live mode. The staff overview at `/ops` groups real records from the imported challenge dataset into four issue types. Open a dot or table row to inspect its date and time timeline. The staff call and work controls remain available for active cases.
-
-FastAPI serves the current OpenAPI contract. See the case service runbook for the voice integration endpoints and provider requirements.
-
-In live mode, open a situation as staff and press the voice orb once. Wait for **Listening**, then speak and pause for the reply. Press the orb again to end the conversation. The startup script registers a dedicated browser worker named `<LIVEKIT_AGENT_NAME>-staff`. Its log is `var/arbio-local/staff-worker.log`.
+[Vite configuration](vite.config.ts) · [Playwright configuration](playwright.config.ts) · [Project overview](../README.md)
