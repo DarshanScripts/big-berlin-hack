@@ -14,7 +14,7 @@ git -C var/arbio-pack checkout --detach a7b21339410208ae14a84d1667c0942bbfe449f5
 ./restart.sh --live
 ```
 
-Issue separate enrollment links for guest and staff. Open links in separate browser profiles because the session cookie is shared on one origin. Select Support desk on staff enrollment. The staff overview at `/ops` shows the 14 imported scenarios and any active cases. Open a plot point or table row for its timeline. **Case queue & handoffs** opens the queue as guests submit reports.
+Issue separate enrollment links for guest and staff. Open links in separate browser profiles because the session cookie is shared on one origin. Select **Support desk** during staff enrollment. Guests open `/help`. Staff open `/map` for the portfolio and incoming calls, `/situations/:id` for a situation timeline, or `/ops/queue` for cases and handoffs. The staff overview at `/ops` lists the 14 imported scenarios and active cases.
 
 ```sh
 (cd server && APP_ORIGIN=http://127.0.0.1:5173 uv run python -m app.enroll guest --reservation rsv-3eeb36b503f1)
